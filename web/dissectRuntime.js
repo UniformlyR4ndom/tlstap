@@ -38,10 +38,10 @@ const CORE_API_URL = new URL('./coreApiClient.js', import.meta.url).href
 const FS_BASE_URL = new URL('/api/core/fs', location.href).href
 const KV_BASE_URL = new URL('/api/core/kv', location.href).href
 
-// dissector.transform.<category>'s function bodies call OPERATIONS directly — always
+// dissector.transform.<category>'s function bodies call runOperation directly — always
 // plain sync, since runScript never calls dissect() before modulesReady has resolved.
 const DISSECTOR_TRANSFORM_API_SOURCE = buildTransformApiSource(
-    opId => `(bytes, params) => OPERATIONS[${JSON.stringify(opId)}].run(bytes, params)`,
+    opId => `(bytes, params) => runOperation(${JSON.stringify(opId)}, bytes, params)`,
 )
 
 // dissector.number.decode<Type>/encode<Type> — real numbers/bigints, not decimal text;
@@ -56,6 +56,7 @@ const DISSECTOR_NUMBER_API_SOURCE = buildNumberApiSource((type, kind) => {
 const BOOTSTRAP = `
 (function () {
     let OPERATIONS = null
+    let runOperation = null
     let FORMAT = null
     let decodeNumberValue = null
     let encodeNumberValue = null
@@ -71,6 +72,7 @@ const BOOTSTRAP = `
         ])
         await transformsMod.warmupWhirlpool()
         OPERATIONS = transformsMod.OPERATIONS
+        runOperation = transformsMod.runOperation
         FORMAT = formatMod
         decodeNumberValue = transformsMod.decodeNumberValue
         encodeNumberValue = transformsMod.encodeNumberValue

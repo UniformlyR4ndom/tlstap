@@ -753,6 +753,9 @@ This section is implementation notes only:
   equivalent surface via `transformWorkerApi.js`, since both mappings must stay identical
   between the two — each runtime supplies its own per-entry function body (Promise-wrapped
   here; see "Framer scripts" below for why `framer.*`'s is plain sync instead).
+  Every runtime's per-entry body goes through `transforms.js`'s `runOperation`, which
+  fills each param the script omitted with that op's own `default` (what a fresh
+  Transform-panel step starts with), so `params` is optional from a script.
   `number.*` is deliberately a separate namespace from `transform.*`: every
   `transform.<category>.*` op speaks `Uint8Array` in and out (the same convention the
   Transform panel's step pipeline relies on — `transforms/numbers.js`'s own

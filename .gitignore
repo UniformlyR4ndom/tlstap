@@ -3,3 +3,5 @@
 *.sqlite-wal
 .claude/
 .playwright-mcp/
+/certs/
+/test/certs/

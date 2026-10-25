@@ -533,7 +533,7 @@ func negotiateALPN(info *tls.ClientHelloInfo, serverConfig, clientConfig *tls.Co
 	prober *Prober, connectEndpoint string, logger *logging.Logger) (*tls.Config, error) {
 	offeredProtos := info.SupportedProtos
 	if len(alpnPreference) > 0 {
-		if selectedNextProto, ok := selectNextProto(info, offeredProtos, logger); ok {
+		if selectedNextProto, ok := selectNextProto(info, alpnPreference, logger); ok {
 			logger.Debug("Selected application protocol: %s", selectedNextProto)
 			config := serverConfig.Clone()
 			config.NextProtos = []string{selectedNextProto}

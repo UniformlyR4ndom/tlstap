@@ -1,0 +1,4 @@
+# /ui/ is served with a trailing slash on purpose (/ui redirects there).
+doc/openapi.yaml:
+  no-path-trailing-slash:
+    - '#/paths/~1ui~1'

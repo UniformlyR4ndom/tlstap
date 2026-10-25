@@ -18,6 +18,8 @@ import (
 	"os"
 	"strings"
 
+	"tlstap/version"
+
 	"github.com/gorilla/websocket"
 )
 
@@ -38,6 +40,8 @@ func main() {
 		coreMain(os.Args[2:])
 	case "-h", "--help", "help":
 		usage()
+	case "version", "-version", "--version":
+		fmt.Println("tapctl " + version.String())
 	default:
 		fmt.Fprintf(os.Stderr, "unknown group: %s\n\n", os.Args[1])
 		usage()
@@ -52,12 +56,13 @@ Usage:
   tapctl tamper <command> [flags]
   tapctl dbdump <command> [flags]
   tapctl core <command> [flags]
+  tapctl version
 
 Run "tapctl tamper help", "tapctl dbdump help", or "tapctl core help" for that group's
 commands.
 
 --api defaults to `+defaultAPI+` and is treated as the API server root (canonical
-/api/i/<name>/... paths are used, i.e. single-proxy usage) in every command.
+/api/i/<type>/... paths are used, i.e. single-proxy usage) in every command.
 `)
 }
 

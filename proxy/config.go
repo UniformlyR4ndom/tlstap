@@ -77,8 +77,8 @@ type ProxyConfig struct {
 	// Where clients should connect to (e.g. 127.0.0.1:1234 or [::1]:1234).
 	ConnectEndpoint string `json:"connect"`
 
-	// Mode of the proxy; acceptable values: plain, tls, detecttls (default), mux.
-	// In mux mode, TLS multiplexing is available but mode for all TLS proxies
+	// Mode of the proxy; acceptable values: plain, tls, detecttls, tls-mux.
+	// In tls-mux mode, TLS multiplexing is available but mode for all TLS proxies
 	// of the multiplexer is fixed to 'tls'.
 	Mode string `json:"mode"`
 
@@ -100,21 +100,22 @@ type ProxyConfig struct {
 	// References to interceptors to use
 	InterceptorRefs []string `json:"interceptors"`
 
-	// TLS multiplexer (only available in mode 'mux').
+	// TLS multiplexer (only available in mode 'tls-mux').
 	// Depending on the SNI information different TLS configurations can be used
 	// and traffic can be forwarded to different upstream targets.
 	Mux map[string]MuxHandler `json:"mux"`
 }
 
 type InterceptorConfig struct {
-	// Name of the interceptor.
-	Name string `json:"name"`
+	// Interceptor type: a built-in one (e.g. dbdump) or one handled by the custom
+	// interceptor callback.
+	Type string `json:"type"`
 
 	// Disable the interceptor.
 	Disable bool `json:"disable"`
 
 	// Direction in which the interceptor is active.
-	// Avaliable options: up, down, both (default).
+	// Available options: up, down, any (default).
 	Direction string `json:"direction"`
 
 	// Aruments to pass to custom interceptors.

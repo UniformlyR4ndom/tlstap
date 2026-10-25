@@ -54,11 +54,12 @@ export default function TrafficView({ dbdumpApi, framerApi, dissectApi, stream, 
     // stream's state with a stale completion.
     const streamGenRef = useRef(0)
 
-    // Dissector state (frame view only). selectedFrame: null | { key, frame: {offset,
+    // Dissector state (frame view only). selectedFrame: null | { key, chunkId, frame: {offset,
     // length, direction, kind, meta}, bytes } — set by clicking a frame's header row
     // (HexDump's onHeaderClick), built entirely from what's already loaded (see
     // handleFrameHeaderClick below), no fetch of its own. dissectHighlight: null |
-    // {direction, start, end}, absolute stream offsets, set by clicking a field node.
+    // {direction, start, end, chunkId}, frame-relative offsets within frame chunkId, set
+    // by clicking a field node.
     // Both are invalidated (not just left stale) wherever the frame timeline itself is —
     // a stream switch, leaving frame view, or a fresh Run, all of which can make the
     // previously-selected frame's key meaningless.
@@ -235,6 +236,7 @@ export default function TrafficView({ dbdumpApi, framerApi, dissectApi, stream, 
     function handleFrameHeaderClick(row, bytesInfo) {
         setSelectedFrame({
             key: `${row.direction}:${row.chunkId}`,
+            chunkId: row.chunkId,
             frame: { offset: bytesInfo.baseOffset, length: bytesInfo.bytes.length, direction: row.direction, kind: row.meta?.kind, meta: row.meta },
             bytes: bytesInfo.bytes,
         })
@@ -242,7 +244,7 @@ export default function TrafficView({ dbdumpApi, framerApi, dissectApi, stream, 
     }
 
     function handleDissectNodeClick(direction, start, end) {
-        setDissectHighlight({ direction, start, end })
+        setDissectHighlight({ direction, start, end, chunkId: selectedFrame?.chunkId })
     }
 
     // Live-tailing (eager): once frame view is active, re-runs the framer against

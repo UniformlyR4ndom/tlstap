@@ -307,7 +307,7 @@ function ChunkHeader({ row, sizeFormat, pinned, selected, onClick }) {
 }
 
 function HexRow({ row, globalOffset, sel, highlightRange, markedC2S, markedS2C }) {
-    const { bytes, offset, localOffset, virtualOffset, direction } = row
+    const { bytes, offset, localOffset, virtualOffset, direction, chunkId } = row
     const dir      = dirClass(direction)
     // virtualOffset (frame mode only — see byteBufferCore.js's buildRows) replaces the
     // real stream offset in the gutter when present; ?? (not ||) since 0 is a valid,
@@ -320,9 +320,12 @@ function HexRow({ row, globalOffset, sel, highlightRange, markedC2S, markedS2C }
 
     // rangeHl: externally-driven (a dissector node click or a search-result jump),
     // independent of sel (mouse-drag selection) — a different CSS class so the two read as
-    // visually distinct even if both happen to cover the same byte.
+    // visually distinct even if both happen to cover the same byte. In frame view every
+    // frame's offsets start at 0, so a dissector highlight also names its frame (chunkId).
     function isRangeHl(byteOff) {
-        return !!highlightRange && highlightRange.direction === direction && byteOff >= highlightRange.start && byteOff <= highlightRange.end
+        return !!highlightRange && highlightRange.direction === direction
+            && (highlightRange.chunkId == null || highlightRange.chunkId === chunkId)
+            && byteOff >= highlightRange.start && byteOff <= highlightRange.end
     }
 
     // Build hex section: '  ' leader + per-byte spans with spaces + padding + '  ' trailer.

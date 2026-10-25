@@ -39,6 +39,14 @@ export const OPERATIONS_BY_CATEGORY = {
 // so adding a category only means updating one place.
 export const OPERATIONS = Object.assign({}, ...Object.values(OPERATIONS_BY_CATEGORY))
 
+// Runs one operation with every param the caller omitted set to its default, the same
+// values a fresh Transform panel step starts out with.
+export function runOperation(opId, bytes, params) {
+    const op = OPERATIONS[opId]
+    const defaults = Object.fromEntries((op.params || []).map(p => [p.key, p.default]))
+    return op.run(bytes, { ...defaults, ...params })
+}
+
 // Sections/subsections whose name starts with "Encode"/"Decode" get a label prefix once an
 // algorithm is added to the step chain (this covers the Basic > Encode/Decode and
 // Numeric > Encode/Decode subsections uniformly); Encrypt/Decrypt and Compress/Uncompress

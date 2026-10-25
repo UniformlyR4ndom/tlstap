@@ -33,8 +33,8 @@ func (i *StringReplacer) Intercept(info *proxy.ConnInfo, data []byte) ([]byte, e
 }
 
 func configCallback(config proxy.ResolvedProxyConfig, iConfig proxy.InterceptorConfig, logger *logging.Logger) (proxy.Interceptor, error) {
-	if iConfig.Name != "replacer" {
-		return nil, fmt.Errorf("unexpected interceptor name: %s", iConfig.Name)
+	if iConfig.Type != "replacer" {
+		return nil, fmt.Errorf("unexpected interceptor type: %s", iConfig.Type)
 	}
 
 	var rConf ReplacerConfig

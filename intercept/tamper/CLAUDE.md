@@ -15,7 +15,7 @@ Deliberately **not merged with `dbdump`** — see below.
 interceptors composed via a proxy's `interceptors` list, not merged. Ordering controls
 what gets recorded: `dbdump` before `tamper` in the chain records untouched originals;
 after `tamper` it records whatever actually got forwarded. Both share the same `ConnID`
-numbering (the proxy's own per-run counter) and the same `/<proxy-name>/api/i/<name>`
+numbering (the proxy's own per-run counter) and the same `/<proxy-name>/api/i/<type>`
 URL convention, so a dbdump-recorded stream (Analysis tab) and its live `tamper` state
 (Tamper tab) can be correlated purely by `ConnID`, with no backend coupling between the
 two — the two tabs don't currently cross-link to each other, but nothing prevents it.

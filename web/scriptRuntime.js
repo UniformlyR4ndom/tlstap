@@ -65,6 +65,7 @@ const BOOTSTRAP = `
     // OPERATIONS/FORMAT as null; a call made before ready (e.g. at the script's own top
     // level) falls back to a Promise via whenReady().
     let OPERATIONS = null
+    let runOperation = null
     let FORMAT = null
     let decodeNumberValue = null
     let encodeNumberValue = null
@@ -79,7 +80,7 @@ const BOOTSTRAP = `
     }
 
     function callTransform(opId, bytes, params) {
-        return whenReady(() => OPERATIONS[opId].run(bytes, params))
+        return whenReady(() => runOperation(opId, bytes, params))
     }
 
     const HEX_DEFAULTS = ${JSON.stringify(HEX_DEFAULTS)}
@@ -474,6 +475,7 @@ const BOOTSTRAP = `
             ])
             await transformsMod.warmupWhirlpool()
             OPERATIONS = transformsMod.OPERATIONS
+            runOperation = transformsMod.runOperation
             FORMAT = formatMod
             decodeNumberValue = transformsMod.decodeNumberValue
             encodeNumberValue = transformsMod.encodeNumberValue

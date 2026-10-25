@@ -71,6 +71,10 @@ consolidating:
 ```
 cli/cli.go          ← parses config.json, wires everything together, starts proxies
   core.go           ← CoreService interface — utility services not tied to any interceptor
+version/            ← Version (release number of tlstap, tapctl and doc/openapi.yaml, bumped
+                      by hand; -ldflags -X can override) + String(), which appends the git
+                      commit from debug.ReadBuildInfo; a test fails if openapi.yaml's
+                      info.version differs
 core/               ← core services (not tied to any interceptor/proxy); see core/CLAUDE.md
   kv/               ← general-purpose key-value store REST API; doc/design/core-kv-store.md
   fs/               ← scoped host-directory read/write/list REST API, used by every
@@ -178,6 +182,8 @@ examples/           ← standalone binaries showing how to write custom intercep
 tapctl/             ← one-shot CLI for driving the tamper/dbdump WebSocket + REST APIs by
                       hand — see "tapctl" below
 test/               ← echo server/client helpers and other CLI wrappers for manual testing
+                      (no certificates in the repo: `test/gen-certs.sh` generates a test PKI
+                      into the git-ignored `test/certs/` on demand)
 ```
 
 ## Proxy Modes
@@ -361,7 +367,7 @@ func main() {
 }
 ```
 
-The interceptor name in `config.json` must match what the callback checks in `iConfig.Name`.
+The interceptor's `type` in `config.json` must match what the callback checks in `iConfig.Type`.
 
 ## Config File (`config.json`)
 
@@ -434,11 +440,11 @@ type ApiProvider interface {
 }
 ```
 
-`cli.go` checks each built interceptor for this interface and calls `RegisterRoutes` with `/<proxy-name>/api/i/<interceptor-name>` as `basePath`. A single `http.ServeMux` is shared across all proxies and every `api.base-urls` entry's own server; servers are started once after all proxies are wired up, once per `base-urls` entry, only if `"api": {"base-urls": [...]}` is present and non-empty in `config.json`.
+`cli.go` checks each built interceptor for this interface and calls `RegisterRoutes` with `/<proxy-name>/api/i/<interceptor-type>` as `basePath`. A single `http.ServeMux` is shared across all proxies and every `api.base-urls` entry's own server; servers are started once after all proxies are wired up, once per `base-urls` entry, only if `"api": {"base-urls": [...]}` is present and non-empty in `config.json`.
 
-**Canonical alias:** each interceptor type is also registered at `/api/i/<interceptor-name>` (once, on first occurrence), for tools like `tapctl` that only ever target one instance. The `canonicalRegistered map[string]bool` in `cli.go` prevents duplicate-pattern panics. The web frontend instead discovers every instance's own proxy-scoped path via `GET /api/instances` and lets the user pick one per tab — see "Web Frontend" below.
+**Canonical alias:** each interceptor type is also registered at `/api/i/<interceptor-type>` (once, on first occurrence), for tools like `tapctl` that only ever target one instance. The `canonicalRegistered map[string]bool` in `cli.go` prevents duplicate-pattern panics. The web frontend instead discovers every instance's own proxy-scoped path via `GET /api/instances` and lets the user pick one per tab — see "Web Frontend" below.
 
-**`GET /api/instances`:** returns every `ApiProvider`-implementing interceptor instance across all proxies, as a JSON array of `{"proxy": "...", "interceptor": "...", "basePath": "/<proxy-name>/api/i/<interceptor-name>"}`. Registered once, after every proxy is wired up.
+**`GET /api/instances`:** returns every `ApiProvider`-implementing interceptor instance across all proxies, as a JSON array of `{"proxy": "...", "interceptor": "...", "basePath": "/<proxy-name>/api/i/<interceptor-type>"}`. Registered once, after every proxy is wired up.
 
 The web frontend is served unconditionally at `/ui/` (`GET /ui` → 302 redirect). It is embedded into the binary via `web.FS`.
 
@@ -512,6 +518,11 @@ when working in that directory.
 ## Documentation
 
 - `doc/openapi.yaml` — OpenAPI 3.1.0 specification for all REST and WebSocket endpoints
+- User-facing docs: `README.md` (overview, quick start), `config.example.json`, and under
+  `doc/`: `config.md`, `modes.md`, `web-ui.md`, `tapctl.md`, `limitations.md`,
+  `interceptor/*.md`, `design/README.md` (design-doc index with status). Update them
+  when changing config options, user-visible behavior, or limitations. Screenshot
+  placeholders are marked `📷 **Screenshot TODO**`.
 
 ## TODO
 
@@ -524,6 +535,17 @@ Known gaps and deferred work.
 - **`CombinedView.js` still on `useChunkBuffer.js`**, not migrated to the byte-budgeted
   `useByteBuffer.js` (`TrafficView.js` is fully migrated, both raw and frame mode).
   Consistency only, not a bug fix — deferred until asked for.
+- **Search result jumps don't work properly in frame view.** Jumping to a Search-panel
+  hit while a stream is shown in frame view doesn't land on/highlight the match
+  correctly (the jump path in `TrafficView.js` targets the raw-mode buffer). Not yet
+  investigated.
+- **No way to send bytes to the Transform panel directly.** Getting data into the
+  Transform input means copying it (hex view or dissector panel context menu) and
+  pasting it. Wanted: a "Send to Transform" action from the hex view selection and from
+  a dissector field.
+- **Mouse selection in the hex view doesn't autoscroll.** Dragging a selection past the
+  top or bottom edge of the viewport doesn't scroll, so a selection can't extend beyond
+  what's currently on screen.
 - **Frame view has no "no frames found" empty state.** A successful Run with zero
   resulting frames renders silently blank in `TrafficView.js`, indistinguishable from
   "still loading."

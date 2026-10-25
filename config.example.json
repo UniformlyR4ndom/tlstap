@@ -1,0 +1,152 @@
+{
+  "proxies": {
+    "plain-hexdump": {
+      "mode": "plain",
+      "listen": "127.0.0.1:5000",
+      "connect": "127.0.0.1:6000",
+      "interceptors": ["hexdump"]
+    },
+    "tls-capture": {
+      "mode": "tls",
+      "listen": "127.0.0.1:5443",
+      "connect": "example.com:443",
+      "loglevel": "info",
+      "logtime": true,
+      "server": "default-server",
+      "client": "passthrough-client",
+      "interceptors": ["dbdump", "pcapdump"]
+    },
+    "starttls-detect": {
+      "mode": "detecttls",
+      "listen": "127.0.0.1:5025",
+      "connect": "127.0.0.1:6025",
+      "server": "default-server",
+      "client": "passthrough-client",
+      "interceptors": ["hexdump"]
+    },
+    "sni-mux": {
+      "mode": "tls-mux",
+      "listen": "127.0.0.1:5444",
+      "connect": "127.0.0.1:6443",
+      "server": "default-server",
+      "client": "passthrough-client",
+      "interceptors": ["hexdump"],
+      "mux": {
+        "api": {
+          "sni-matches": ["^api\\.example\\.org$"],
+          "connect": "127.0.0.1:7443",
+          "server": "probe-server",
+          "client": "verifying-client",
+          "interceptors": ["dbdump-api"]
+        }
+      }
+    },
+    "live-tamper": {
+      "mode": "plain",
+      "listen": "127.0.0.1:5001",
+      "connect": "127.0.0.1:6001",
+      "interceptors": ["dbdump-tamper", "tamper"]
+    },
+    "rewrite": {
+      "mode": "plain",
+      "listen": "127.0.0.1:5002",
+      "connect": "127.0.0.1:6002",
+      "interceptors": ["match-replace-up"]
+    }
+  },
+  "tls-server-configs": {
+    "default-server": {
+      "cert-pem": "certs/server.pem",
+      "cert-key": "certs/server.key",
+      "alpn-preference": ["h2", "http/1.1"],
+      "keylog": "keylog.txt"
+    },
+    "probe-server": {
+      "cert-pem": "certs/server.pem",
+      "cert-key": "certs/server.key",
+      "alpn-probe": true,
+      "alpn-probe-cache": true,
+      "min-version": "1.2"
+    }
+  },
+  "tls-client-configs": {
+    "passthrough-client": {
+      "skip-verify": true,
+      "sni-passthrough": true,
+      "alpn-passthrough": true,
+      "keylog": "keylog.txt"
+    },
+    "verifying-client": {
+      "sni-passthrough": true,
+      "alpn-passthrough": true
+    }
+  },
+  "interceptors": {
+    "hexdump": {
+      "type": "hexdump"
+    },
+    "pcapdump": {
+      "type": "pcapdump",
+      "args": {
+        "file": "capture.pcap",
+        "truncate": false
+      }
+    },
+    "dbdump": {
+      "type": "dbdump",
+      "args": {
+        "file": "capture.sqlite",
+        "truncate": false,
+        "scripts-dir": "examples/dbdump/framer",
+        "dissect-scripts-dir": "examples/dbdump/dissect"
+      }
+    },
+    "dbdump-api": {
+      "type": "dbdump",
+      "args": {
+        "file": "capture-api.sqlite",
+        "scripts-dir": "examples/dbdump/framer",
+        "dissect-scripts-dir": "examples/dbdump/dissect"
+      }
+    },
+    "dbdump-tamper": {
+      "type": "dbdump",
+      "args": {
+        "file": "capture-tamper.sqlite",
+        "scripts-dir": "examples/dbdump/framer",
+        "dissect-scripts-dir": "examples/dbdump/dissect"
+      }
+    },
+    "tamper": {
+      "type": "tamper",
+      "args": {
+        "hold-timeout-ms": 60000,
+        "hold-until-connected": false,
+        "scripts-dir": "examples/tamper/scripts",
+        "framer-scripts-dir": "examples/tamper/framer",
+        "log-file": "tamper.log"
+      }
+    },
+    "match-replace-up": {
+      "type": "match-replace",
+      "direction": "up",
+      "args": {
+        "replacements": [
+          {"one": "1"},
+          {"delete[0-9]*": ""}
+        ]
+      }
+    }
+  },
+  "api": {
+    "base-urls": ["http://127.0.0.1:9090"],
+    "core-services": {
+      "kv": {
+        "file": "core-kv.sqlite"
+      },
+      "fs": {
+        "dir": "examples/fs"
+      }
+    }
+  }
+}

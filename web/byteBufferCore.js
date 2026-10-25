@@ -65,6 +65,7 @@ export function buildRows(windows, streamStart) {
             rows.push({
                 type:          'hex',
                 direction:     segment.direction,
+                chunkId:       segment.id,
                 bytes:         bytes.slice(off, off + 16),
                 offset:        loadedStart + off,
                 virtualOffset: segment.virtualOffset != null ? segment.virtualOffset + localBase + off : undefined,

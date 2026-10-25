@@ -31,6 +31,7 @@ import (
 	"tlstap/intercept/tamper"
 	"tlstap/logging"
 	"tlstap/proxy"
+	"tlstap/version"
 	tlstapweb "tlstap/web"
 )
 
@@ -59,7 +60,7 @@ type InterceptorCallback func(config proxy.ResolvedProxyConfig, iConfig proxy.In
 // GET /api/instances discovery endpoint. Populated for every interceptor that implements
 // proxy.ApiProvider, regardless of type, so the web frontend can pick among multiple
 // proxies' instances of the same interceptor (e.g. dbdump, tamper) instead of only ever
-// reaching whichever one claimed the canonical /api/i/<name> alias.
+// reaching whichever one claimed the canonical /api/i/<type> alias.
 type InstanceInfo struct {
 	Proxy       string `json:"proxy"`
 	Interceptor string `json:"interceptor"`
@@ -69,9 +70,16 @@ type InstanceInfo struct {
 func StartWithCli(interceptorCallback InterceptorCallback) {
 	optEnable := flag.String("enable", "", `Comma-separated list of proxy configurations to enable (e.g. "myconfig-a,myconfig-b")`)
 	optConfig := flag.String("config", "config.json", "Path to configuration file (JSON)")
+	optVersion := flag.Bool("version", false, "Print the version and exit")
 	flag.Parse()
 
+	if *optVersion {
+		fmt.Println("tlstap " + version.String())
+		return
+	}
+
 	mainLogger := logging.NewLogger(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}, true)
+	mainLogger.Info("tlstap %s", version.String())
 	configPath := strings.TrimSpace(*optConfig)
 	if configPath == "" {
 		mainLogger.Fatal("Path to config file cannot be empty")
@@ -203,7 +211,7 @@ func StartWithCli(interceptorCallback InterceptorCallback) {
 
 	// Lets the web frontend discover every interceptor instance's own proxy-scoped base
 	// path, rather than only ever reaching whichever one claimed the canonical
-	// /api/i/<name> alias above.
+	// /api/i/<type> alias above.
 	apiMux.HandleFunc("GET /api/instances", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(instances)
@@ -230,7 +238,7 @@ func StartWithCli(interceptorCallback InterceptorCallback) {
 				apiServer.TLSConfig = tlsConfig
 			}
 			apiServers = append(apiServers, apiServer)
-			mainLogger.Info("Starting API server at %s (%s)", addr, baseUrl)
+			mainLogger.Info("Starting API server at %s, web UI: %s/ui/", addr, strings.TrimSuffix(baseUrl, "/"))
 			go func(apiServer *http.Server, scheme, baseUrl string) {
 				var err error
 				if scheme == "https" {
@@ -465,13 +473,9 @@ func resolveMuxHandlers(config *proxy.ProxyConfig, configFile *proxy.ConfigFile,
 }
 
 func proxyFromConfig(config *proxy.ResolvedProxyConfig, muxHandlers []proxy.ResolvedMuxHandler, mainLogger *logging.Logger, cb InterceptorCallback, apiMux *http.ServeMux, canonicalRegistered map[string]bool, instances *[]InstanceInfo) (*proxy.Proxy, error) {
-	logWriter := os.Stdout
-	if config.LogFile != "" {
-		logFile, err := os.OpenFile(config.LogFile, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0644)
-		if err != nil {
-			return nil, err
-		}
-		logWriter = logFile
+	logWriter, err := openLogWriter(config.LogFile)
+	if err != nil {
+		return nil, err
 	}
 
 	logLevel, err := parseLogLevel(config.LogLevel)
@@ -510,7 +514,7 @@ func proxyFromConfig(config *proxy.ResolvedProxyConfig, muxHandlers []proxy.Reso
 	if config.Interceptors != nil {
 		for _, iConfig := range config.Interceptors {
 			if iConfig.Disable {
-				mainLogger.Warn("interceptor %s disabled", iConfig.Name)
+				mainLogger.Warn("interceptor %s disabled", iConfig.Type)
 				continue
 			}
 
@@ -545,7 +549,7 @@ func proxyFromConfig(config *proxy.ResolvedProxyConfig, muxHandlers []proxy.Reso
 
 func buildInterceptor(iConfig *proxy.InterceptorConfig, pConfig *proxy.ResolvedProxyConfig, logger *logging.Logger, cb InterceptorCallback, apiMux *http.ServeMux, canonicalRegistered map[string]bool, instances *[]InstanceInfo) (proxy.Interceptor, error) {
 	var interceptor proxy.Interceptor
-	switch iConfig.Name {
+	switch iConfig.Type {
 	case InterceptorHexdump:
 		interceptor = &hexdump.HexDumpInterceptor{Logger: logger}
 	case InterceptorPcapdump:
@@ -611,16 +615,16 @@ func buildInterceptor(iConfig *proxy.InterceptorConfig, pConfig *proxy.ResolvedP
 		case err != nil:
 			return nil, err
 		case interceptor == nil:
-			return nil, fmt.Errorf("unknown interceptor: %s", iConfig.Name)
+			return nil, fmt.Errorf("unknown interceptor type: %q", iConfig.Type)
 		}
 	}
 
 	if ap, ok := interceptor.(proxy.ApiProvider); ok {
-		basePath := fmt.Sprintf("/%s/api/i/%s", pConfig.Name, iConfig.Name)
+		basePath := fmt.Sprintf("/%s/api/i/%s", pConfig.Name, iConfig.Type)
 		ap.RegisterRoutes(apiMux, basePath)
-		*instances = append(*instances, InstanceInfo{Proxy: pConfig.Name, Interceptor: iConfig.Name, BasePath: basePath})
+		*instances = append(*instances, InstanceInfo{Proxy: pConfig.Name, Interceptor: iConfig.Type, BasePath: basePath})
 
-		canonicalPath := fmt.Sprintf("/api/i/%s", iConfig.Name)
+		canonicalPath := fmt.Sprintf("/api/i/%s", iConfig.Type)
 		if !canonicalRegistered[canonicalPath] {
 			ap.RegisterRoutes(apiMux, canonicalPath)
 			canonicalRegistered[canonicalPath] = true
@@ -628,6 +632,15 @@ func buildInterceptor(iConfig *proxy.InterceptorConfig, pConfig *proxy.ResolvedP
 	}
 
 	return interceptor, nil
+}
+
+// openLogWriter returns stdout for an empty path.
+func openLogWriter(path string) (*os.File, error) {
+	if path == "" {
+		return os.Stdout, nil
+	}
+
+	return os.OpenFile(path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0644)
 }
 
 func buildMuxHandler(muxSpec proxy.ResolvedMuxHandler, pConfig *proxy.ResolvedProxyConfig, mainLogger, proxyLogger *logging.Logger, cb InterceptorCallback, apiMux *http.ServeMux, canonicalRegistered map[string]bool, instances *[]InstanceInfo) (proxy.Handler, error) {
@@ -648,7 +661,7 @@ func buildMuxHandler(muxSpec proxy.ResolvedMuxHandler, pConfig *proxy.ResolvedPr
 			return proxy.Handler{}, err
 		}
 
-		logWriter, err := os.OpenFile(logFile, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0644)
+		logWriter, err := openLogWriter(logFile)
 		if err != nil {
 			return proxy.Handler{}, err
 		}
@@ -662,7 +675,7 @@ func buildMuxHandler(muxSpec proxy.ResolvedMuxHandler, pConfig *proxy.ResolvedPr
 	var iAll []proxy.Interceptor
 	for _, iConfig := range muxSpec.Interceptors {
 		if iConfig.Disable {
-			localLogger.Warn("Interceptor %s disabled", iConfig.Name)
+			localLogger.Warn("Interceptor %s disabled", iConfig.Type)
 			continue
 		}
 

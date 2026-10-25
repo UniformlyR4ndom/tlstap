@@ -233,20 +233,20 @@
   },
   "interceptors": {
     "hexdump": {
-      "name": "hexdump"
+      "type": "hexdump"
     },
     "droptls": {
-      "name": "droptls"
+      "type": "droptls"
     },
     "pcapdump": {
-      "name": "pcapdump",
+      "type": "pcapdump",
       "args": {
         "file": "dump.pcap",
         "truncate": true
       }
     },
     "dbdump": {
-      "name": "dbdump",
+      "type": "dbdump",
       "args": {
         "file": "dump.sqlite",
         "truncate": false,
@@ -255,7 +255,7 @@
       }
     },
     "dbdump2": {
-      "name": "dbdump",
+      "type": "dbdump",
       "args": {
         "file": "dump2.sqlite",
         "truncate": false,
@@ -264,7 +264,7 @@
       }
     },
     "tamper": {
-      "name": "tamper",
+      "type": "tamper",
       "args": {
         "hold-timeout-ms": 0,
         "hold-until-connected": false,
@@ -273,7 +273,7 @@
       }
     },
     "match-replace-demo": {
-      "name": "match-replace",
+      "type": "match-replace",
       "args": {
         "replacements": [
           {

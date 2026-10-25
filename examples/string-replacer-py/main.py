@@ -4,7 +4,7 @@ import os
 import sys
 
 # dirty trick to enable python to find the package locally
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../../')))
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../')))
 from pyintercept.cli import start_with_cli
 from pyintercept.interceptor import Interceptor
 

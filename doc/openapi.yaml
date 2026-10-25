@@ -2,22 +2,22 @@ openapi: 3.1.0
 
 info:
   title: tlstap API
-  version: 0.3.0
+  version: 0.1.0
   description: |
     REST API exposed by the tlstap TLS intercepting proxy when the `dbdump`
     and/or `tamper` interceptors are active and `"api": {"base-urls": [...]}` is
     set in `config.json`.
 
     **Base path:** All endpoints are reachable at the canonical path
-    `/api/i/<interceptor-name>/<endpoint>` as well as the proxy-scoped path
-    `/<proxyName>/api/i/<interceptor-name>/<endpoint>`.
+    `/api/i/<interceptor-type>/<endpoint>` as well as the proxy-scoped path
+    `/<proxyName>/api/i/<interceptor-type>/<endpoint>`.
 
     **Errors:** All error responses use `Content-Type: application/json` and the
     body `{"error": "<message>"}` with an appropriate HTTP status code.
 
     **Request validation:** a `400` on a JSON endpoint reliably means the body failed
     to *parse* (malformed JSON, wrong field type). A `required` field in a request
-    schema below documents the field a well-formed request is expected to supply —
+    schema below documents the field a well-formed request is expected to supply;
     omitting it is not otherwise rejected; the handler just runs with that field's zero
     value (`0`, `""`, `false`, or an empty array), which is occasionally the correct,
     documented behavior (e.g. `/chunk`'s `chunks`) and occasionally just an
@@ -28,7 +28,7 @@ info:
     exposes a pull/replay history API. `tamper` is a separate, live-only
     interceptor that lets a connected control client pause, edit, drop, or
     forward individual chunks (or just watch them), with no persistence of its
-    own. The two are composed via a proxy's `interceptors` list, not merged —
+    own. The two are composed via a proxy's `interceptors` list, not merged;
     see CLAUDE.md's "tamper Interceptor" section for the full rationale. Both
     share a proxy's `ConnID` numbering, so a `dbdump` stream and its live
     `tamper` state can be correlated by `conn` alone.
@@ -36,6 +36,8 @@ info:
 servers:
   - url: http://127.0.0.1:9090
     description: Default local API server (address configurable via config.json)
+
+security: []
 
 tags:
   - name: status
@@ -54,16 +56,16 @@ tags:
     description: >-
       Storage for scripts driving programmatic tamper interception. Execution is
       client-side only (a browser Web Worker via the "Scripts" sub-tab of the Tamper
-      view) — these endpoints are just the REST CRUD backing that store.
+      view); these endpoints are just the REST CRUD backing that store.
   - name: tamper-framer
     description: >-
-      Storage for tamper's own framer scripts — `frame(state, chunk)` scripts
+      Storage for tamper's own framer scripts: `frame(state, chunk)` scripts
       that reassemble live traffic into frames for a second, independently-
       selected interception script's `onFrame` hook to react to, so that
       script sees whole logical units instead of raw chunk boundaries. A
       separate store/namespace from both `scripts` above (tamper's
       interception scripts) and `framer` below (dbdump's own framer scripts,
-      a different feature) — same name in more than one store is not a
+      a different feature); the same name in more than one store is not a
       collision. Execution is entirely client-side (a browser Web Worker via
       the "Framer Scripts" sub-tab of the Tamper view); no persisted output,
       unlike dbdump's equivalent. See doc/design/tamper-framer.md and
@@ -74,14 +76,14 @@ tags:
       frames) and the persisted frame index they produce, so a stream can be
       viewed partitioned by frame instead of by raw chunk, both directions
       merged chronologically. Execution is client-side only (a browser Web
-      Worker) — these endpoints are the REST CRUD backing script storage plus
+      Worker); these endpoints are the REST CRUD backing script storage plus
       reading/extending the computed result. See CLAUDE.md's "Framer scripts"
       section and doc/design/packet-dissector.md for the wider design.
   - name: dissector
     description: >-
       Storage for dissector scripts (produce a labeled field-tree breakdown of one
       frame's bytes, à la Wireshark's packet-details pane), in a namespace separate
-      from framer scripts. Execution is client-side only, not yet implemented —
+      from framer scripts. Execution is client-side only, not yet implemented;
       these endpoints are so far just the REST CRUD backing script storage. See
       CLAUDE.md's "Dissector scripts" section and doc/design/packet-dissector.md
       for the wider design.
@@ -89,8 +91,20 @@ tags:
     description: >-
       Scoped read/write/list access to one host directory (`core.fs`), for a
       running script to read fixtures or persist artifacts. A core service,
-      independent of any interceptor — not tamper-specific; backs `fs.*` on
+      independent of any interceptor and not tamper-specific. Backs `fs.*` on
       every script runtime (`framer`, `dissector`, `tamper`). See core/CLAUDE.md.
+  - name: kv
+    description: >-
+      General-purpose opaque key-value store (`core.kv`), backed by its own
+      SQLite file, e.g. for sharing a small value (a key exchanged on one
+      connection) across streams, scripts, and interceptors. A core service,
+      independent of any interceptor; backs `kv.*` on every script runtime
+      (`framer`, `dissector`, `tamper`). Unlike most endpoints here, `key`/
+      `prefix` travel in the query string, keeping the body purely for value
+      bytes. Keys are at most 256 bytes, values at most 1 MiB. Writes are plain
+      last-writer-wins upserts. These paths only exist if `core.kv` is
+      configured; otherwise a plain `404`, not `501`. See
+      doc/design/core-kv-store.md.
   - name: ui
     description: Embedded web frontend
 
@@ -205,7 +219,7 @@ paths:
       description: |
         Cheap check for whether anything new has happened, scoped to whatever of
         `session`/`stream` (both optional and independent) the caller currently has
-        selected — one request per live-poll tick instead of one per concern (a global
+        selected: one request per live-poll tick instead of one per concern (a global
         latest session id, a session's latest sgid/streams_version, and a stream's latest
         stid all in one response). Omit `session` for only `latest_session_id`; supply
         `session` without `stream` to omit `latest_stid`. Carries no chunk/stream
@@ -285,8 +299,8 @@ paths:
                   default: []
                   description: |
                     Chunk IDs to fetch. Omitting it (or supplying an empty array)
-                    is a valid, explicitly-handled request — see the empty-response
-                    note above, not a `400`.
+                    is a valid, explicitly-handled request (see the empty-response
+                    note above), not a `400`.
       responses:
         '200':
           description: Multipart response with one part per chunk
@@ -432,21 +446,21 @@ paths:
         ```json
         {"session": N, "stream": N, "start": N, "n": N}
         ```
-        - `session` — session ID
-        - `stream` — stream ID
-        - `start` — first stid to fetch (inclusive, 0-based)
-        - `n` — maximum number of chunks to return; `0` means unlimited
+        - `session`: session ID
+        - `stream`: stream ID
+        - `start`: first stid to fetch (inclusive, 0-based)
+        - `n`: maximum number of chunks to return; `0` means unlimited
 
         **Per-chunk response** (server → client, two frames per chunk):
         1. Text frame (JSON metadata):
            ```json
            {"stid": N, "chunk-id": N, "direction": N, "time": N, "offset": N}
            ```
-           - `stid` — stream-local direction-agnostic chunk index
-           - `chunk-id` — per-direction chunk ID (0-based within direction)
-           - `direction` — `0` = client→server, `1` = server→client
-           - `time` — capture timestamp in milliseconds since Unix epoch
-           - `offset` — byte offset of this chunk's first byte within its direction stream
+           - `stid`: stream-local direction-agnostic chunk index
+           - `chunk-id`: per-direction chunk ID (0-based within direction)
+           - `direction`: `0` = client→server, `1` = server→client
+           - `time`: capture timestamp in milliseconds since Unix epoch
+           - `offset`: byte offset of this chunk's first byte within its direction stream
         2. Binary frame: raw chunk bytes
 
         **Done signal** (server → client, JSON text):
@@ -464,7 +478,7 @@ paths:
       operationId: stidStream
       responses:
         '101':
-          description: Switching Protocols — WebSocket connection established
+          description: Switching Protocols; WebSocket connection established
         '400':
           $ref: '#/components/responses/BadRequest'
 
@@ -486,21 +500,21 @@ paths:
         ```json
         {"session": N, "start": N, "n": N}
         ```
-        - `session` — session ID
-        - `start` — first sgid to fetch (inclusive, 0-based)
-        - `n` — maximum number of chunks to return; `0` means unlimited
+        - `session`: session ID
+        - `start`: first sgid to fetch (inclusive, 0-based)
+        - `n`: maximum number of chunks to return; `0` means unlimited
 
         **Per-chunk response** (server → client, two frames per chunk):
         1. Text frame (JSON metadata):
            ```json
            {"sgid": N, "stream": N, "chunk-id": N, "direction": N, "time": N, "offset": N}
            ```
-           - `sgid` — session-global direction-agnostic chunk index
-           - `stream` — stream ID the chunk belongs to
-           - `chunk-id` — per-direction chunk ID (0-based within direction)
-           - `direction` — `0` = client→server, `1` = server→client
-           - `time` — capture timestamp in milliseconds since Unix epoch
-           - `offset` — byte offset of this chunk's first byte within its direction stream
+           - `sgid`: session-global direction-agnostic chunk index
+           - `stream`: stream ID the chunk belongs to
+           - `chunk-id`: per-direction chunk ID (0-based within direction)
+           - `direction`: `0` = client→server, `1` = server→client
+           - `time`: capture timestamp in milliseconds since Unix epoch
+           - `offset`: byte offset of this chunk's first byte within its direction stream
         2. Binary frame: raw chunk bytes
 
         **Done signal** (server → client, JSON text):
@@ -516,7 +530,7 @@ paths:
       operationId: sgidStream
       responses:
         '101':
-          description: Switching Protocols — WebSocket connection established
+          description: Switching Protocols; WebSocket connection established
         '400':
           $ref: '#/components/responses/BadRequest'
 
@@ -525,11 +539,11 @@ paths:
       tags: [chunks]
       summary: Fetch arbitrary byte ranges for one stream, both directions in one call
       description: |
-        A dumb, frame-unaware byte-range fetcher — the groundwork for a later
+        A dumb, frame-unaware byte-range fetcher, the groundwork for a later
         phase letting a single frame span multiple non-contiguous byte ranges
         (not yet implemented). Given a batch of `(offset, length)` pairs, each
         tagged with a direction, returns exactly those bytes, each resolved
-        **fully independently — deliberately no deduplication or overlap
+        ***fully independently, deliberately with no deduplication or overlap
         merging**: two entries may reference identical or overlapping physical
         bytes, and each is fetched and returned separately.
 
@@ -538,12 +552,12 @@ paths:
         carry them in).
 
         **Request body** (`application/octet-stream`): a flat sequence of
-        16-byte entries, each two big-endian `int64`s — `(offset,
+        16-byte entries, each two big-endian `int64`s: `(offset,
         signedLength)`. The number of entries is `len(body) / 16`; the body
         length must be an exact multiple of 16.
 
-        `signedLength`'s **sign encodes direction** — negative means
-        client→server, positive means server→client — rather than a separate
+        `signedLength`'s ***sign encodes direction** (negative means
+        client→server, positive means server→client) rather than a separate
         direction field. This works because a valid range's length is always
         non-zero, while `offset` can legitimately be `0` (the very first byte
         of a stream), so length is the only field whose sign is always
@@ -555,30 +569,30 @@ paths:
         - any entry's `offset` is negative
         - any entry's `signedLength` is exactly `0`
         - any entry's magnitude (`abs(signedLength)`) still has its sign bit
-          set after negation — the only way to detect a two's-complement
+          set after negation; the only way to detect a two's-complement
           overflow on the minimum representable `int64`
         - any entry's magnitude exceeds 128 MB (single-range bound)
         - the number of entries exceeds 1024 (entry-count bound)
         - the sum of every entry's magnitude exceeds 128 MB (total-size bound)
 
         These bounds are deliberately generous relative to normal client
-        usage — they exist to catch malformed/rogue requests, not to
+        usage; they exist to catch malformed/rogue requests, not to
         constrain ordinary operation.
 
         An unknown `session`/`stream` is a separate error class (`404`),
         checked only once the body itself has validated.
 
         **Response body** (`application/octet-stream`, streamed): for each
-        request entry, in the same order, one response entry — an 8-byte
+        request entry, in the same order, one response entry: an 8-byte
         big-endian `int64` length prefix followed by that many bytes.
 
-        **The returned length may be less than the requested magnitude — this
+        **The returned length may be less than the requested magnitude; this
         is never an error.** It's the only signal that not all of the
         requested bytes are currently available, whether because a still-live
         stream hasn't flushed that far yet or because the requested range
         genuinely extends past the end of a closed stream. A returned length
         of exactly `0` is a normal, valid outcome. Every entry is resolved
-        independently of every other entry in the same request — a short or
+        independently of every other entry in the same request; a short or
         zero-length read on one has no effect on any other.
       operationId: byteRanges
       parameters:
@@ -625,17 +639,17 @@ paths:
       tags: [chunks]
       summary: List raw chunks for a stream across *both* directions, merged by stid
       description: |
-        The raw-chunk counterpart to `/frames/timeline` — same shape and
+        The raw-chunk counterpart to `/frames/timeline`, with the same shape and
         scan-direction convention (see that endpoint's own description for the
         full rationale), minus any script key, since chunks have none.
 
         Unlike `/frames/timeline`, chunk `stid` values are never tied (two
         different chunks, from either direction, never share a `stid`), so no
-        group-boundary-safe pagination logic is needed here — a plain page cut
+        group-boundary-safe pagination logic is needed here; a plain page cut
         is always safe.
 
         Deliberately performs **no server-side budget selection** (unlike the
-        superseded `/segments` this replaces) — this is a plain candidate
+        superseded `/segments` this replaces); this is a plain candidate
         listing; the caller decides how many of the returned candidates to
         actually use.
       operationId: listChunksTimeline
@@ -658,7 +672,7 @@ paths:
                 start:
                   type: integer
                   format: int64
-                  description: First stid to return (inclusive) — forward scan
+                  description: First stid to return (inclusive); forward scan
                 beforeStid:
                   type: integer
                   format: int64
@@ -687,26 +701,26 @@ paths:
       tags: [chunks]
       summary: >-
         Fetch a budgeted run of raw chunks ("segments") in stid order, forward
-        or backward — superseded by `/byte-ranges` + `/chunks/timeline` above
+        or backward; superseded by `/byte-ranges` + `/chunks/timeline` above
         (2026-08-25); kept for reference until removed
       description: |
-        **Superseded — `chunkSegments.js`/`frameSegments.js` (`web/`) no
+        ***Superseded: `chunkSegments.js`/`frameSegments.js` (`web/`) no
         longer use this endpoint; kept until removed pending manual browser
         verification of its replacement.**
 
         Upgrades the connection to WebSocket (`Upgrade: websocket`). Answers
         one request with exactly one response (one metadata text frame
-        immediately followed by one binary frame) — unlike `stid-stream`,
+        immediately followed by one binary frame). Unlike `stid-stream`,
         there is no per-chunk streaming and no `done` signal; the pair *is*
         the complete response. Multiple sequential requests may be sent on
         one connection; the server processes them one at a time.
 
-        Every returned item is always a raw chunk — this endpoint has no
+        Every returned item is always a raw chunk; this endpoint has no
         frame-awareness at all. Backs the backend half of a hex-view rework
         described in `doc/design/hexview-segment-buffer.md`; the frontend
         migration that will also route framer scripts' byte fetches through
         this endpoint (slicing frame ranges out of the chunks it returns) is
-        not done yet — framer scripts still fetch bytes via `stid-stream`
+        not done yet; framer scripts still fetch bytes via `stid-stream`
         today.
 
         **Request frame** (client → server, JSON text):
@@ -717,19 +731,19 @@ paths:
         ```json
         {"session": N, "stream": N, "beforeStid": N, "maxSegments": N, "maxBytes": N}
         ```
-        - `session` / `stream` — session and stream ID
-        - `afterStid` / `beforeStid` — **exactly one of these two fields must
+        - `session` / `stream`: session and stream ID
+        - `afterStid` / `beforeStid`: **exactly one of these two fields must
           be given**; that alone selects scan direction (there is no separate
-          `direction` field, deliberately — see below). `afterStid` walks
+          `direction` field, deliberately; see below). `afterStid` walks
           `stid` ascending, exclusive of the given value. `beforeStid` walks
           `stid` descending, exclusive of the given value, then the server
           re-sorts the result ascending before responding, so the client never
           needs to special-case direction when consuming the response. A
           request with both or neither set is rejected.
-        - `maxSegments` — maximum number of chunks to return; `<= 0` means
+        - `maxSegments`: maximum number of chunks to return; `<= 0` means
           unlimited
-        - `maxBytes` — soft byte budget: chunks are added whole, and both caps
-          are only checked *after* adding one — so a single maximal chunk can
+        - `maxBytes`: soft byte budget: chunks are added whole, and both caps
+          are only checked **after* adding one, so a single maximal chunk can
           push the response slightly past `maxBytes` (bounded overshoot, up to
           one chunk's own size; this endpoint never truncates a chunk).
           `<= 0` means unlimited
@@ -744,17 +758,17 @@ paths:
            ```json
            {"segments": [{"stid": N, "segmentId": N, "direction": N, "time": N, "offset": N, "length": N}, ...], "reachedEnd": bool}
            ```
-           - `segments` — one entry per included chunk, in ascending `stid`
+           - `segments`: one entry per included chunk, in ascending `stid`
              order regardless of scan direction
-             - `stid` — stream-local direction-agnostic chunk index
-             - `segmentId` — per-direction chunk ID (0-based within direction)
-             - `direction` — `0` = client→server, `1` = server→client
-             - `time` — capture timestamp in milliseconds since Unix epoch
-             - `offset` — byte offset of this chunk's first byte within its direction stream
-             - `length` — this chunk's own byte count (not cumulative) —
+             - `stid`: stream-local direction-agnostic chunk index
+             - `segmentId`: per-direction chunk ID (0-based within direction)
+             - `direction`: `0` = client→server, `1` = server→client
+             - `time`: capture timestamp in milliseconds since Unix epoch
+             - `offset`: byte offset of this chunk's first byte within its direction stream
+             - `length`: this chunk's own byte count (not cumulative);
                reconstructing each chunk's slice from the binary frame is one
                linear pass accumulating `length` in array order
-           - `reachedEnd` — for a forward request, `true` means no chunks
+           - `reachedEnd`: for a forward request, `true` means no chunks
              exist after `afterStid`; for a backward request, `true` means no
              chunks exist before `beforeStid` (i.e. the very start of the
              stream was reached)
@@ -772,7 +786,7 @@ paths:
       operationId: segments
       responses:
         '101':
-          description: Switching Protocols — WebSocket connection established
+          description: Switching Protocols; WebSocket connection established
         '400':
           $ref: '#/components/responses/BadRequest'
 
@@ -854,9 +868,9 @@ paths:
                   default: text
                   description: |
                     How `pattern` should be interpreted:
-                    - `""` / `"text"` — raw UTF-8 literal bytes
-                    - `"base64"` — base64-encoded arbitrary byte sequence
-                    - `"regex"` — Go `regexp` syntax
+                    - `""` / `"text"`: raw UTF-8 literal bytes
+                    - `"base64"`: base64-encoded arbitrary byte sequence
+                    - `"regex"`: Go `regexp` syntax
                 direction:
                   $ref: '#/components/schemas/Direction'
                   description: |
@@ -939,10 +953,10 @@ paths:
       tags: [framer]
       summary: Create or overwrite a framer script
       description: |
-        Writes the request body verbatim as `<name>.js` (atomically — never
+        Writes the request body verbatim as `<name>.js` (atomically, never
         observable as a partial write). Also purges any other persisted frame
         index version for this script name (see `/frames` below), keeping
-        only the version matching the newly-written content's sha256 hash —
+        only the version matching the newly-written content's sha256 hash;
         a previous version can never be reached again once overwritten.
       operationId: putFramerScript
       requestBody:
@@ -981,7 +995,7 @@ paths:
         Metadata only, no script bodies, so listing stays cheap. Returns `501`
         if the `dbdump` interceptor wasn't configured with
         `dissect-scripts-dir`. A separate store/namespace from the framer
-        scripts above — same name in both is not a collision.
+        scripts above; the same name in both is not a collision.
       operationId: listDissectScripts
       responses:
         '200':
@@ -1030,9 +1044,9 @@ paths:
       tags: [dissector]
       summary: Create or overwrite a dissector script
       description: |
-        Writes the request body verbatim as `<name>.js` (atomically — never
+        Writes the request body verbatim as `<name>.js` (atomically, never
         observable as a partial write). Unlike the framer's equivalent
-        endpoint, this has no side effect on any other stored data — dissector
+        endpoint, this has no side effect on any other stored data; dissector
         output is never persisted.
       operationId: putDissectScript
       requestBody:
@@ -1068,19 +1082,19 @@ paths:
       summary: How far a combined-mode framer script has processed a stream
       description: |
         Reports the persisted progress for one (session, stream, script,
-        script_version) key — spanning *both* directions at once (combined
+        script_version) key, spanning *both* directions at once (combined
         mode: one script instance, one shared state, run over both
-        directions' chunks merged into one chronological sequence — see
+        directions' chunks merged into one chronological sequence; see
         doc/design/framer-cross-direction-correlation.md), unlike `/frames`
         below, which is still scoped to one direction. So a browser-run
         framer knows whether it needs to compute anything beyond what's
-        already stored. A key with no rows yet is not an error —
+        already stored. A key with no rows yet is not an error;
         `processed_offset_c2s`/`processed_offset_s2c: 0`, `state: null`, and
         `closed_c2s`/`closed_s2c: false` just mean framing hasn't started for
         it. Each `closed_*` flag reports whether that direction's
         connection-close signal (a synthetic final `frame(state, chunk)` call
         with `chunk.closed = true`) has already been delivered to and
-        persisted by the script — once true, it never reverts, since a closed
+        persisted by the script. Once true, it never reverts, since a closed
         direction's byte length is final. In practice both flip to true
         together, in the same call, since the two directions share one TCP
         connection and thus one close event.
@@ -1152,20 +1166,20 @@ paths:
         The cross-direction counterpart to `/frames`: same script, both
         directions at once, ordered by `stid` (a value inherited from
         whichever raw chunk each frame completes on) rather than by
-        `id` — `id` alone isn't comparable across directions, and isn't
+        `id`: `id` alone isn't comparable across directions, and isn't
         even unique within one `stid` (a single raw chunk producing
-        several frames at once — routine, not an edge case — makes them
+        several frames at once, which is routine rather than an edge case, makes them
         tie on `stid`; such ties are broken by `id`, which is safe
         precisely because ties are always within one direction: two
         different chunks, from either direction, never share a `stid`).
         The server guarantees a page never splits such a tied group, so
         `start = the last returned frame's stid + 1` is always a safe
-        cursor for the next page — and symmetrically for `beforeStid`
+        cursor for the next page, and symmetrically for `beforeStid`
         below, `beforeStid = the first returned frame's stid` continues
         further backward with nothing skipped or duplicated.
 
         **Exactly one of `start` (forward, inclusive) or `beforeStid`
-        (backward, exclusive) must be given** — mirrors `/segments`'
+        (backward, exclusive) must be given**, mirroring `/segments`'
         `afterStid`/`beforeStid` convention (see that endpoint's own
         description for why scan direction is picked this way rather
         than a separate `direction` field). A request with both or
@@ -1186,7 +1200,7 @@ paths:
                     start:
                       type: integer
                       format: int64
-                      description: First stid to return (inclusive) — forward scan
+                      description: First stid to return (inclusive); forward scan
                     beforeStid:
                       type: integer
                       format: int64
@@ -1218,19 +1232,19 @@ paths:
         `/frames/timeline`'s sibling, ordered by `seq` instead of `stid`.
         `seq` is a single counter per (session, stream, script,
         script_version), assigned server-side in `/frames/append` in
-        `new_frames`' own array order — i.e. the order a combined-mode
+        `new_frames`' own array order, i.e. the order a combined-mode
         script actually returned each frame in, spanning both directions.
         This can genuinely differ from `stid` order (which always reflects
         true wire-arrival time): a script may hold a fully-parsed frame in
         its own persisted `state` and return it later, once e.g. a
         correlated frame from the other direction is also ready to emit
-        (see doc/design/framer-cross-direction-correlation.md) — that
+        (see doc/design/framer-cross-direction-correlation.md); that
         frame's `stid` still reflects when its bytes actually arrived, but
         its `seq` reflects when the script chose to reveal it.
 
         Unlike `stid`, `seq` is unique per key by construction (a bare
         counter, never shared across two frames), so there's no tied-group
-        pagination concern here — a plain page boundary is always safe.
+        pagination concern here; a plain page boundary is always safe.
 
         **Exactly one of `start` (forward, inclusive) or `beforeSeq`
         (backward, exclusive) must be given**, same convention as
@@ -1250,7 +1264,7 @@ paths:
                     start:
                       type: integer
                       format: int64
-                      description: First seq to return (inclusive) — forward scan
+                      description: First seq to return (inclusive); forward scan
                     beforeSeq:
                       type: integer
                       format: int64
@@ -1280,22 +1294,22 @@ paths:
         Atomically: asserts `expected_processed_offset_c2s`/`_s2c` still
         match what's stored (both 0 if framing hasn't started for this key
         yet), assigns `new_frames` sequential ids continuing from whatever's
-        already stored — independently per direction (each entry carries its
+        already stored, independently per direction (each entry carries its
         own `direction`, since one combined-mode batch can mix frames from
-        either direction) — and a sequential `seq` continuing from whatever's
+        either direction), and a sequential `seq` continuing from whatever's
         already stored for this key, shared across both directions, assigned
         in `new_frames`' own array order (see `/frames/by-seq`), then
         advances progress to
         `new_processed_offset_c2s`/`_s2c`/`new_state`/`closed_c2s`/`closed_s2c`.
         There is deliberately no retry/CAS-defense beyond the two offset
-        checks — the browser UI enforces a single writer per key, so a `409`
+        checks; the browser UI enforces a single writer per key, so a `409`
         here always means a client bug, not a real race to resolve
         gracefully. `closed_c2s`/`closed_s2c` (default false) mark each
         direction's connection-close signal as delivered; the only caller
         that ever sets either true is a dedicated trailing call (empty
         `new_frames`, offsets unchanged) issued once every batch of the run
         that carried a synthetic close chunk has already been persisted by
-        an ordinary (closed_c2s/closed_s2c both false) call — in practice
+        an ordinary (closed_c2s/closed_s2c both false) call; in practice
         both are set together, since the two directions share one TCP
         connection and thus one close event.
       operationId: appendFrames
@@ -1356,14 +1370,14 @@ paths:
         stream (both directions) whose `(script, script_version)` isn't the
         one given here. Meant to be called before *every* framing run (not
         just on a script edit/delete, unlike the automatic cleanup a script
-        `PUT`/`DELETE` triggers — see `intercept/dbdump/CLAUDE.md`'s
+        `PUT`/`DELETE` triggers; see `intercept/dbdump/CLAUDE.md`'s
         `purgeOtherFrameVersions`), so a stream can never end up with more
-        than one script's — or one script version's — frame data at once,
+        than one script's (or one script version's) frame data at once,
         regardless of how the previous run's script changed (a different
         script picked, a new version of the same script, or even a script
         file edited directly on disk, invisible to the `PUT`-triggered
         cleanup). A request whose `(script, script_version)` matches what's
-        already stored for this stream is a no-op — that data is left intact
+        already stored for this stream is a no-op; that data is left intact
         so the caller can resume framing from its existing progress instead
         of reprocessing from scratch.
       operationId: clearStreamFrames
@@ -1387,7 +1401,7 @@ paths:
       summary: Browser-tab side of the remote framer-job relay
       description: |
         Upgrades the connection to WebSocket (`Upgrade: websocket`). The
-        server never executes a framer script itself — this connection is
+        server never executes a framer script itself; this connection is
         how a browser tab (opted in via the web UI's "Remote framer runs"
         toggle) receives job requests pushed from `POST
         /api/i/dbdump/framer-jobs/run` and reports results back, so that
@@ -1400,7 +1414,7 @@ paths:
         {"kind": "job", "job_id": "...", "session": N, "stream": N, "script": "..."}
         ```
         The browser resolves the script's current content and version
-        itself (the same way a manual Run does — no version is given
+        itself (the same way a manual Run does, with no version given
         here) and runs it against the named stream.
 
         **Result** (client → server, JSON text):
@@ -1413,20 +1427,20 @@ paths:
       operationId: framerJobsSocket
       responses:
         '101':
-          description: Switching Protocols — WebSocket connection established
+          description: Switching Protocols; WebSocket connection established
 
   /api/i/dbdump/framer-jobs/run:
     post:
       tags: [framer]
       summary: Ask a connected browser tab to run a framer script for real
       description: |
-        A plain blocking REST call — the caller (typically `tapctl dbdump
+        A plain blocking REST call, so the caller (typically `tapctl dbdump
         run-framer`) stays a one-shot client rather than holding its own
         WebSocket open. Dispatches the job to whichever browser tab is
         currently connected via `GET /api/i/dbdump/framer-jobs` and waits
         (up to a server-side timeout) for that tab to report a result.
 
-        No `script_version` is given — the connected browser resolves the
+        No `script_version` is given; the connected browser resolves the
         script's own current content and computes its version itself, the
         same way a manual Run click does. On success, use
         `POST /api/i/dbdump/frames/timeline` to inspect what got
@@ -1467,7 +1481,7 @@ paths:
         '422':
           description: |
             The connected browser reported a failure running the script
-            (e.g. an unknown script name) — the body's `error` is that
+            (e.g. an unknown script name); the body's `error` is that
             browser's own message, passed through unchanged.
           content:
             application/json:
@@ -1492,8 +1506,8 @@ paths:
       summary: Browser-tab side of the remote dissector-job relay
       description: |
         Upgrades the connection to WebSocket (`Upgrade: websocket`). The
-        dissector-script sibling of `GET /api/i/dbdump/framer-jobs` — same
-        relay mechanics, a separate connection tracked independently of it
+        dissector-script sibling of `GET /api/i/dbdump/framer-jobs`, with the same
+        relay mechanics but a separate connection tracked independently of it
         (a browser opts into "Remote dissector runs" separately from
         "Remote framer runs").
 
@@ -1501,11 +1515,11 @@ paths:
         ```json
         {"kind": "job", "job_id": "...", "session": N, "stream": N, "direction": N, "framer_script": "...", "framer_script_version": "...", "frame_id": N, "dissect_script": "..."}
         ```
-        Identifies one already-persisted frame directly — `direction`/
-        `framer_script`/`framer_script_version`/`frame_id` are the same
-        four-part key (plus session/stream) `frames.go`'s `frameKey` uses,
-        since a frame's id is only unique within it — plus which dissector
-        script to run against it. The browser resolves the dissector
+        Identifies one already-persisted frame directly by `direction`/
+        `framer_script`/`framer_script_version`/`frame_id` (the same
+        four-part key, plus session/stream, that `frames.go`'s `frameKey`
+        uses, since a frame's id is only unique within it), plus which
+        dissector script to run against it. The browser resolves the dissector
         script's own current content itself (no version given, same
         reasoning as the framer-jobs relay).
 
@@ -1515,7 +1529,7 @@ paths:
         {"kind": "result", "job_id": "...", "ok": false, "error": "..."}
         ```
         Unlike a framer job's plain ok/error, a successful dissector job's
-        result carries the dissector's own field-tree output directly —
+        result carries the dissector's own field-tree output directly;
         dissection is never persisted anywhere, so there is nothing to go
         inspect afterward otherwise. `nodes` is the same `FieldNode[]`
         shape `dissect(bytes, frame)` returns (see
@@ -1523,7 +1537,7 @@ paths:
       operationId: dissectorJobsSocket
       responses:
         '101':
-          description: Switching Protocols — WebSocket connection established
+          description: Switching Protocols; WebSocket connection established
 
   /api/i/dbdump/dissector-jobs/run:
     post:
@@ -1531,7 +1545,7 @@ paths:
       summary: Ask a connected browser tab to dissect one already-persisted frame for real
       description: |
         A plain blocking REST call, same shape as
-        `POST /api/i/dbdump/framer-jobs/run` — the caller (typically
+        `POST /api/i/dbdump/framer-jobs/run`, so the caller (typically
         `tapctl dbdump run-dissector`) stays a one-shot client. Dispatches
         the job to whichever browser tab is currently connected via
         `GET /api/i/dbdump/dissector-jobs` and waits (up to a server-side
@@ -1539,7 +1553,7 @@ paths:
 
         The connected browser resolves the target frame itself (a plain
         frame lookup by id within the given framer key) and its bytes,
-        and the dissector script's own current content — no
+        and the dissector script's own current content; no
         `dissect_script_version` is given, for the same reason
         `framer-jobs/run` takes no framer-script version.
       operationId: runDissectorJob
@@ -1561,7 +1575,7 @@ paths:
                   description: Stream ID
                 direction:
                   type: integer
-                  description: '0 = client→server, 1 = server→client — the framer run''s direction for the target frame'
+                  description: '0 = client→server, 1 = server→client; the framer run''s direction for the target frame'
                 framer_script:
                   type: string
                   description: Framer script name that produced the frame (without the `.js` extension)
@@ -1584,7 +1598,7 @@ paths:
                 type: array
                 description: >-
                   The dissector's own FieldNode[] output, passed through
-                  unparsed — see doc/design/packet-dissector.md for the
+                  unparsed; see doc/design/packet-dissector.md for the
                   field-node schema.
                 items:
                   type: object
@@ -1593,7 +1607,7 @@ paths:
         '422':
           description: |
             The connected browser reported a failure (e.g. an unknown
-            frame_id, or the dissector script itself throwing) — the
+            frame_id, or the dissector script itself throwing); the
             body's `error` is that browser's own message, passed through
             unchanged.
           content:
@@ -1621,20 +1635,20 @@ paths:
         Upgrades the connection to WebSocket (`Upgrade: websocket`). Only one
         control connection is allowed at a time; a second attempt is rejected
         with an `error` frame and the connection is closed. All commands and
-        notifications for every stream flow through this one connection —
+        notifications for every stream flow through this one connection,
         per-stream mode toggles and held-chunk resolution included, not just
         lifecycle events.
 
         With no control connection active, every stream on this interceptor
-        behaves as pure pass-through (watch mode, no watchers, zero overhead)
-        — unless the interceptor is configured with `hold-until-connected`,
+        behaves as pure pass-through (watch mode, no watchers, zero overhead),
+        unless the interceptor is configured with `hold-until-connected`,
         in which case every chunk is held (bounded by `hold-timeout-ms`)
         until a control client connects, so traffic is never silently missed
         while nothing is attached yet.
 
         A held chunk is appended to a growing, editable byte buffer kept per
-        `(conn, direction)` — not addressed by its own id. No bytes ever flow
-        over this connection — `held` and `stream-list` are metadata only. To
+        `(conn, direction)`, not addressed by its own id. No bytes ever flow
+        over this connection; `held` and `stream-list` are metadata only. To
         read a direction's currently-held bytes, connect to that stream's
         `/api/i/tamper/watch` connection and send a `peek` command.
 
@@ -1651,8 +1665,8 @@ paths:
           Sent when a stream in intercept mode appends a new chunk to a
           direction's held buffer. `direction`: `0` = client→server, `1` =
           server→client. `offset`/`length` describe just this new chunk
-          (where it starts within the buffer, and its size) — not the
-          buffer's total size — so a client can extend its own
+          (where it starts within the buffer, and its size), not the
+          buffer's total size, so a client can extend its own
           locally-tracked view of the buffer incrementally rather than
           re-`peek`ing on every arrival; `offset` also doubles as a
           consistency check against that local view. `time` is milliseconds
@@ -1661,9 +1675,9 @@ paths:
         - ```json
           {"type": "stream-list", "streams": [{"conn": N, "src": "...", "dst": "...", "intercepting": bool, "pending": [{"direction": N, "chunks": N, "length": N}]}]}
           ```
-          Reply to a `list-streams` command. `pending` has 0-2 entries — one
+          Reply to a `list-streams` command. `pending` has 0-2 entries, one
           per direction with something currently held, summarized as chunk
-          count + total byte length (not itemized per chunk) — this is what
+          count + total byte length (not itemized per chunk); this is what
           makes reconnecting to control at any time a full resync rather than
           just a feed of future events, e.g. after `hold-until-connected`
           held traffic before anyone was connected to see the original
@@ -1672,9 +1686,9 @@ paths:
           {"type": "ok", "command": "set-auto-intercept" | "set-mode" | "release" | "drop-connection"}
           ```
           Acknowledges that command succeeded. Each of those four commands
-          gets exactly one `ok` or `error` reply — never both, never neither.
+          gets exactly one `ok` or `error` reply, never both, never neither.
           `script-log` (below) is the one command type that gets neither on
-          success — it's fire-and-forget.
+          success; it's fire-and-forget.
         - ```json
           {"type": "error", "message": "..."}
           ```
@@ -1708,8 +1722,8 @@ paths:
           direction's held buffer, in one atomic step. `edited: false` means
           "release `release_chunks` chunks of the buffer exactly as it
           stands" (`prefix_length`/`bounds` are ignored). `edited: true`
-          replaces the buffer's first `prefix_length` bytes — as the client
-          last knew them — with the bytes in the following binary frame,
+          replaces the buffer's first `prefix_length` bytes (as the client
+          last knew them) with the bytes in the following binary frame,
           whose internal chunk boundaries are given by `bounds` (a list of
           byte offsets, `bounds[0]` always `0`), before releasing.
           `prefix_length` anchors the edit against the buffer's actual
@@ -1725,7 +1739,7 @@ paths:
         - ```json
           {"type": "drop-connection", "conn": N, "direction": N}
           ```
-          Terminates the connection outright, independent of `release` —
+          Terminates the connection outright, independent of `release`;
           dropping the connection isn't parameterized by buffer content the
           way an edit/release is, so it's its own command rather than a
           third `release` action value. `direction` just identifies which
@@ -1740,14 +1754,14 @@ paths:
           ```
           Pushes one already-formatted line from a running script's log (see
           the "Scripts" sub-tab / `scriptRuntime.js`) for optional
-          server-side persistence — see `GET /api/i/tamper/log-file`. A
+          server-side persistence; see `GET /api/i/tamper/log-file`. A
           no-op if the interceptor wasn't configured with `log-file`.
           `text` may itself span multiple lines. Fire-and-forget: no `ok`
           reply on success, only `error` for an invalid `level`.
       operationId: tamperControl
       responses:
         '101':
-          description: Switching Protocols — WebSocket connection established
+          description: Switching Protocols; WebSocket connection established
         '400':
           $ref: '#/components/responses/BadRequest'
 
@@ -1758,11 +1772,11 @@ paths:
       description: |
         Upgrades the connection to WebSocket (`Upgrade: websocket`). Any
         number of clients may attach to the same stream at once. This
-        connection is never a decision-maker — forward/edit/drop/
+        connection is never a decision-maker; forward/edit/drop/
         drop-connection decisions only ever happen on
         `/api/i/tamper/control`; this connection only ever reads.
 
-        **Live mirror** (server → client, unsolicited, best-effort — a client
+        **Live mirror** (server → client, unsolicited, best-effort; a client
         that can't keep up simply misses frames rather than slowing down the
         proxy): every chunk actually forwarded on the stream (both watch-mode
         pass-through and released held buffers), as two frames:
@@ -1778,8 +1792,8 @@ paths:
         ```json
         {"type": "peek", "direction": N, "offset": N, "length": N}
         ```
-        - `direction` — required, `0` or `1`.
-        - `offset`, `length` — optional byte-range slice of the buffer
+        - `direction`: required, `0` or `1`.
+        - `offset`, `length`: optional byte-range slice of the buffer
           (`length` `0` or omitted means "to the end").
 
         Reply is exactly one of the following pairs, terminated by a
@@ -1816,7 +1830,7 @@ paths:
           description: ConnID of the stream to mirror
       responses:
         '101':
-          description: Switching Protocols — WebSocket connection established
+          description: Switching Protocols; WebSocket connection established
         '400':
           $ref: '#/components/responses/BadRequest'
         '404':
@@ -1832,7 +1846,7 @@ paths:
       summary: Whether a script log file is configured, and its display name
       description: |
         Static for the interceptor's whole lifetime (set once at startup from
-        the `log-file` config arg), so a plain one-shot GET is enough — no
+        the `log-file` config arg), so a plain one-shot GET is enough, with no
         push event to track. Used by the "Scripts" sub-tab to show "Logged to
         `<filename>`" in place of the manual Download button when a
         connected script's log output is also being persisted server-side
@@ -1853,7 +1867,7 @@ paths:
       description: |
         Storage layer for a planned programmatic, callback-driven alternative to
         manual control-client decisions (JavaScript run in a browser Web
-        Worker — see CLAUDE.md's "Script storage" section). Metadata only, no
+        Worker; see CLAUDE.md's "Script storage" section). Metadata only, no
         script bodies, so listing stays cheap. Returns `501` if the `tamper`
         interceptor wasn't configured with `scripts-dir`.
       operationId: listScripts
@@ -1904,7 +1918,7 @@ paths:
       tags: [scripts]
       summary: Create or overwrite a script
       description: |
-        Writes the request body verbatim as `<name>.js` (atomically — never
+        Writes the request body verbatim as `<name>.js` (atomically, never
         observable as a partial write) and pushes a `script-updated` event on
         the control WebSocket so a connected browser can react without
         polling.
@@ -1942,11 +1956,11 @@ paths:
       tags: [tamper-framer]
       summary: List stored framer scripts
       description: |
-        A separate store/namespace from `/api/i/tamper/scripts` above — same
+        A separate store/namespace from `/api/i/tamper/scripts` above; the same
         name in both is not a collision. Metadata only, no script bodies, so
         listing stays cheap. Returns `501` if the `tamper` interceptor wasn't
         configured with `framer-scripts-dir`.
-      operationId: listFramerScripts
+      operationId: listTamperFramerScripts
       responses:
         '200':
           description: All stored framer scripts
@@ -1976,7 +1990,7 @@ paths:
     get:
       tags: [tamper-framer]
       summary: Fetch a framer script's content
-      operationId: getFramerScript
+      operationId: getTamperFramerScript
       responses:
         '200':
           description: Raw script source
@@ -1994,11 +2008,11 @@ paths:
       tags: [tamper-framer]
       summary: Create or overwrite a framer script
       description: |
-        Writes the request body verbatim as `<name>.js` (atomically — never
+        Writes the request body verbatim as `<name>.js` (atomically, never
         observable as a partial write) and pushes a `framer-script-updated`
         event on the control WebSocket so a connected browser can react
         without polling.
-      operationId: putFramerScript
+      operationId: putTamperFramerScript
       requestBody:
         required: true
         content:
@@ -2016,7 +2030,7 @@ paths:
       tags: [tamper-framer]
       summary: Delete a framer script
       description: Also pushes a `framer-script-updated` event on the control WebSocket.
-      operationId: deleteFramerScript
+      operationId: deleteTamperFramerScript
       responses:
         '204':
           description: Script deleted
@@ -2032,12 +2046,12 @@ paths:
       tags: [fs]
       summary: List core.fs's configured root directory
       description: |
-        Equivalent to `GET /api/core/fs/list/{path}` with an empty path —
+        Equivalent to `GET /api/core/fs/list/{path}` with an empty path:
         lists the configured root itself, via the same handler (so the same
         `400`/`404` failure modes apply, e.g. if the directory is removed or
         becomes unreadable after startup). One directory level, not recursive
         (a `dir: true` entry is listed again by requesting that path). This
-        whole path only exists at all if `core.fs` is configured — otherwise
+        whole path only exists at all if `core.fs` is configured; otherwise
         there is no route registered for it (a plain `404`, not `501`).
       operationId: listFsRoot
       responses:
@@ -2065,7 +2079,7 @@ paths:
           Path of a subdirectory relative to core.fs's configured root. May
           itself contain further `/`-separated segments (each
           percent-encoded individually by clients, not the path as a whole);
-          resolved and containment-checked server-side — see core/CLAUDE.md's
+          resolved and containment-checked server-side; see core/CLAUDE.md's
           "core/fs" section.
     get:
       tags: [fs]
@@ -2118,7 +2132,7 @@ paths:
       tags: [fs]
       summary: Create or overwrite a file
       description: >-
-        Writes the request body verbatim (atomically — never observable as a
+        Writes the request body verbatim (atomically, never observable as a
         partial write). Missing parent directories under the configured root
         are created automatically.
       operationId: putFsFile
@@ -2140,7 +2154,7 @@ paths:
       description: >-
         Appends the request body verbatim, creating the file (and any missing
         parent directories under the configured root) if it doesn't exist
-        yet. `POST`, not `PUT`, because appending isn't idempotent —
+        yet. `POST`, not `PUT`, because appending isn't idempotent:
         repeating the request appends again, unlike `PUT`'s overwrite. Safe
         under concurrent appends to the same file (opened with `O_APPEND`;
         see core/CLAUDE.md's "core/fs" section).
@@ -2157,6 +2171,132 @@ paths:
           description: Content appended
         '400':
           $ref: '#/components/responses/BadRequest'
+
+  /api/core/kv/list:
+    post:
+      tags: [kv]
+      summary: List keys
+      description: >-
+        Returns every key starting with `prefix` (byte-wise prefix match, no
+        wildcards), in byte-lexicographic order. Omitting `prefix` lists all
+        keys.
+      operationId: listKvKeys
+      parameters:
+        - name: prefix
+          in: query
+          required: false
+          schema:
+            type: string
+            default: ''
+      responses:
+        '200':
+          description: Matching keys (an empty array, never `null`, if none)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [keys]
+                properties:
+                  keys:
+                    type: array
+                    items:
+                      type: string
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/core/kv/read:
+    post:
+      tags: [kv]
+      summary: Read a value
+      operationId: readKvValue
+      parameters:
+        - name: key
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: The stored value's raw bytes
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: '`key` is missing or empty'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/core/kv/write:
+    post:
+      tags: [kv]
+      summary: Create or overwrite a value
+      description: >-
+        Stores the request body verbatim under `key`, replacing any existing
+        value. An empty body stores an empty value.
+      operationId: writeKvValue
+      parameters:
+        - name: key
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            description: At most 256 bytes.
+      requestBody:
+        required: false
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+              description: At most 1 MiB (1048576 bytes).
+      responses:
+        '204':
+          description: Value written
+        '400':
+          description: >-
+            `key` is missing or empty, the key exceeds 256 bytes, the value
+            exceeds 1 MiB, or the body couldn't be read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/core/kv/delete:
+    post:
+      tags: [kv]
+      summary: Delete a value
+      description: Idempotent; succeeds whether or not `key` exists.
+      operationId: deleteKvValue
+      parameters:
+        - name: key
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '204':
+          description: Value deleted (or didn't exist)
+        '400':
+          description: '`key` is missing or empty'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /ui:
     get:
@@ -2220,7 +2360,7 @@ components:
           type: integer
           format: int64
           description: |
-            Stream ID — equals the proxy's connection counter (`ConnID`).
+            Stream ID; equals the proxy's connection counter (`ConnID`).
             Sequential and 0-based per proxy run; unique only within a session.
         session:
           type: integer
@@ -2251,26 +2391,22 @@ components:
           format: int64
           description: Total captured bytes in the server→client direction; -1 if no data captured
         sni:
-          type: string
-          nullable: true
+          type: [string, 'null']
           description: >-
             Server Name Indication sent in the downstream (client-facing) TLS handshake;
             null if not TLS, not yet upgraded, or no SNI was sent
         alpn:
-          type: string
-          nullable: true
+          type: [string, 'null']
           description: >-
             ALPN protocol negotiated in the downstream TLS handshake (e.g. `h2`,
             `http/1.1`); null if not TLS, not yet upgraded, or ALPN wasn't negotiated
         tls_version:
-          type: integer
-          nullable: true
+          type: [integer, 'null']
           description: >-
             Negotiated TLS version from the downstream handshake, as the raw
             `tls.VersionTLS13`-style numeric ID; null if not TLS or not yet upgraded
         cipher_suite:
-          type: integer
-          nullable: true
+          type: [integer, 'null']
           description: >-
             Negotiated cipher suite from the downstream handshake, as the raw numeric ID;
             null if not TLS or not yet upgraded
@@ -2352,8 +2488,8 @@ components:
       enum: [0, 1]
       description: |
         Traffic direction:
-        - `0` — client → server (upstream)
-        - `1` — server → client (downstream)
+        - `0`: client → server (upstream)
+        - `1`: server → client (downstream)
 
     Error:
       type: object
@@ -2390,7 +2526,7 @@ components:
           format: int64
           description: >-
             Size in bytes for a file; meaningless (whatever the OS reports)
-            for a directory — key off `dir` instead
+            for a directory; key off `dir` instead
 
     LogFileInfo:
       type: object
@@ -2425,7 +2561,7 @@ components:
         script_version:
           type: string
           description: >-
-            sha256 hex digest of the script's content, computed client-side —
+            sha256 hex digest of the script's content, computed client-side;
             a content change is simply a different (and initially absent) key,
             not something requiring explicit staleness detection
 
@@ -2446,7 +2582,7 @@ components:
           description: Framer script name (without the `.js` extension)
         script_version:
           type: string
-          description: sha256 hex digest of the script's content — see FrameKey's own field for the full rationale
+          description: sha256 hex digest of the script's content; see FrameKey's own field for the full rationale
 
     FrameProgress:
       type: object
@@ -2470,7 +2606,7 @@ components:
           description: >-
             The framer script's own opaque persisted state, shared by both
             directions (combined mode: one script instance runs both
-            directions' chunks merged into one chronological sequence — see
+            directions' chunks merged into one chronological sequence; see
             doc/design/framer-cross-direction-correlation.md), for resuming;
             null if none
         closed_c2s:
@@ -2530,25 +2666,25 @@ components:
           type: integer
           format: int64
           description: >-
-            Inherited from whichever raw chunk this frame completes on — the
+            Inherited from whichever raw chunk this frame completes on; the
             cross-direction, true-wire-order ordering key `/frames/timeline`
             sorts by. Ties (multiple frames completing on the same chunk) are
             routine, not an edge case, and are always within one direction
             (two different chunks, from either direction, never share a
-            `stid`) — broken by `id`
+            `stid`); ties are broken by `id`
         time:
           type: integer
           format: int64
           description: >-
             Capture timestamp (milliseconds since Unix epoch) of whichever raw
-            chunk this frame completes on — frames have no timestamp of their
+            chunk this frame completes on; frames have no timestamp of their
             own, since they're computed, not captured
         seq:
           type: integer
           format: int64
           description: >-
             The server-assigned emission-order ordering key `/frames/by-seq`
-            sorts by — see that endpoint's own description for how it's
+            sorts by; see that endpoint's own description for how it's
             assigned and how it can differ from `stid` order. Unique per
             (session, stream, script, script_version), across both
             directions.
@@ -2557,8 +2693,8 @@ components:
           format: int64
           description: >-
             The position this frame would start at if every frame emitted so
-            far *on its own direction* — in per-direction emission order,
-            provably identical to per-direction `id` order — were concatenated
+            far **on its own direction* (in per-direction emission order,
+            provably identical to per-direction `id` order) were concatenated
             with none missing and none overlapping. A plain running total
             (`sum(ranges[].length)` per frame, not the length of any
             merged/deduplicated span), independent per direction, and
@@ -2574,7 +2710,7 @@ components:
         direction:
           $ref: '#/components/schemas/Direction'
           description: >-
-            Which direction this frame belongs to — one combined-mode
+            Which direction this frame belongs to; one combined-mode
             `/frames/append` batch can mix frames from either direction, so
             each entry carries its own rather than inheriting one from the
             request's key (`FrameTimelineKey` has no `direction` to inherit)
@@ -2590,14 +2726,14 @@ components:
           type: integer
           format: int64
           description: >-
-            The stid of whichever raw chunk this frame completes on — the
+            The stid of whichever raw chunk this frame completes on; the
             caller already has this in hand for every raw chunk it fetched to
             compute the frame, no extra lookup needed
         time:
           type: integer
           format: int64
           description: >-
-            The time of that same completing chunk — see Frame's own `time`
+            The time of that same completing chunk; see Frame's own `time`
             field
 
     Chunk:
@@ -2614,7 +2750,7 @@ components:
           type: integer
           format: int64
           description: >-
-            Stream-local, direction-agnostic chunk index — always unique per
+            Stream-local, direction-agnostic chunk index, always unique per
             row (unlike Frame's own `stid`, which can tie), the ordering key
             `/chunks/timeline` sorts by
         time:

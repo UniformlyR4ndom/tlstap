@@ -74,7 +74,7 @@ type sessionConfig struct {
 }
 
 type interceptorInfo struct {
-	Name      string         `json:"name"`
+	Type      string         `json:"type"`
 	Direction string         `json:"direction,omitempty"`
 	Args      map[string]any `json:"args,omitempty"`
 }
@@ -566,7 +566,7 @@ func (i *DbDumpInterceptor) marshalConfig() (string, error) {
 	iInfos := make([]interceptorInfo, len(i.proxyConfig.Interceptors))
 	for j, ic := range i.proxyConfig.Interceptors {
 		iInfos[j] = interceptorInfo{
-			Name:      ic.Name,
+			Type:      ic.Type,
 			Direction: ic.Direction,
 			Args:      ic.Args,
 		}
