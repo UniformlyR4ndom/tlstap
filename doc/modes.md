@@ -70,14 +70,18 @@ whether the data has the structure of a TLS Client Hello record. A protocol coul
 deliberately produce data that looks like one, but no false positives have been seen in
 normal traffic so far.
 
-A Client Hello is only detected if a single read from the client contains exactly one
-complete Client Hello record, with no other data before or after it:
+A Client Hello is detected if a single read from the client contains one complete
+Client Hello record. Other data may come before or after it in the same read:
 
 ```
-----------------
-| Client Hello |
-----------------
+-------------------------------------------
+| some data | Client Hello | more data |
+-------------------------------------------
 ```
+
+Data before the Client Hello is forwarded to the server as plaintext (through the
+interceptors) before the upgrade starts. Data after it is treated as part of the TLS
+session.
 
 If the Client Hello is split across multiple reads, it is not detected and is forwarded
 as plain data:
@@ -86,14 +90,6 @@ as plain data:
 -----------------------   -----------------------
 | Client Hello part 1 |   | Client Hello part 2 |
 -----------------------   -----------------------
-```
-
-The same applies if other data arrives in the same read as the Client Hello:
-
-```
-----------------------------
-| some data | Client Hello |
-----------------------------
 ```
 
 Clients usually send the Client Hello on its own once the upgrade exchange (e.g.

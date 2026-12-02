@@ -21,7 +21,8 @@ type DetectionResult struct {
 // If thorough is set to true, the TLS extensions are paresed. Any non-standard extension present
 // lead to the message being classified as not representing a TLS ClientHello.
 // If search is set to true, the whole buffer is searched, otherwise the beginning of data must be
-// consistent with a TLS ClientHello in order for it to be classified as such.
+// consistent with a TLS ClientHello in order for it to be classified as such. Data following the
+// ClientHello record is ignored.
 func DetectClientHello(data []byte, thorough, search bool) *DetectionResult {
 	var tlsVersions []uint16
 	chStart := 0
@@ -48,11 +49,11 @@ func DetectClientHello(data []byte, thorough, search bool) *DetectionResult {
 		}
 	}
 
-	chLength := readUint16(data[chStart:], 3)
+	recordLen := int(readUint16(data[chStart:], 3))
 	result := DetectionResult{
 		StartIndex:        chStart,
 		SupportedVersions: tlsVersions,
-		ClientHello:       append([]byte{}, data[chStart:chStart+int(chLength)]...),
+		ClientHello:       append([]byte{}, data[chStart:chStart+5+recordLen]...),
 	}
 
 	return &result
@@ -69,9 +70,10 @@ func getTLSVersions(data []byte, thorough bool) []uint16 {
 	}
 
 	clientHelloLen := readUint16(data, 3)
-	if int(clientHelloLen+5) != len(data) {
+	if len(data) < int(clientHelloLen)+5 {
 		return []uint16{}
 	}
+	data = data[:int(clientHelloLen)+5]
 
 	// parse and validate handshake header (data[5:9])
 	handshakeHeaer := data[5:9]
@@ -101,13 +103,17 @@ func getTLSVersions(data []byte, thorough bool) []uint16 {
 	}
 
 	o += 1 + int(compressionLen)
+	if o == len(data) { // the extensions block is optional
+		return []uint16{clientVersion}
+	}
+
 	extLen, ok := tryReadUint16(data, o)
 	if !ok {
 		return []uint16{}
 	}
 
 	o += 2
-	if o+int(extLen) > len(data) {
+	if o+int(extLen) != len(data) {
 		return []uint16{}
 	}
 
@@ -116,12 +122,16 @@ func getTLSVersions(data []byte, thorough bool) []uint16 {
 	if err != nil {
 		if clientVersion < tls.VersionTLS12 { // fallback for TLS versions before 1.2
 			return []uint16{clientVersion}
-		} else {
-			return []uint16{}
 		}
-	} else {
-		return versions
+
+		return []uint16{}
 	}
+
+	if len(versions) == 0 { // without supported_versions, legacy_version is the only version offered
+		return []uint16{clientVersion}
+	}
+
+	return versions
 }
 
 // sieve out most random byte slices quickly

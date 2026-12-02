@@ -221,10 +221,10 @@ returned together with an EOF is always forwarded first.
   plaintext is written. Direction-independent otherwise, so one direction can be plain while the
   other is still TLS.
   - **Re-upgrade** (a fresh `ClientHello` in the plain loop) only works while both directions are
-    `fwdPlain`/`fwdTlsCloseNotify`; in any other state the connection ends (see the TODO note on
-    how, since the explicit state check in `forwardDetectTlsUp` is not reached today). The up
-    flow signals the down flow on `upgradeChan`, pokes a read deadline on `TcpConnUp`, and waits
-    for `upgradeAckChan`, then drains the upstream (`drainConn`, until quiet for
+    `fwdPlain`/`fwdTlsCloseNotify`; in any other state the connection ends right after any
+    plaintext prefix before the `ClientHello` has been forwarded, before the drain and the
+    handshakes. The up flow signals the down flow on `upgradeChan`, pokes a read deadline on
+    `TcpConnUp`, and waits for `upgradeAckChan`, then drains the upstream (`drainConn`, until quiet for
     `drainTimeoutMs`), runs both handshakes, swaps the conns and signals completion. Waits also
     select on `done` (closed by `terminate()`) and, for the ack, on `downEnded` (closed when the
     down flow returns), so neither side can be stranded. The downstream TLS info for the down
@@ -480,7 +480,7 @@ sizable, fairly self-contained document that mirrors the API rather than definin
 
 - **`ConnHandler.intercept()` / `interceptFrom()`** (`conn_handler.go`): `intercept` is a thin wrapper over `interceptFrom(0, ...)`, which folds interceptors from a given start index — used both for a normal full pass and to resume the chain right after a buffering interceptor releases data. On non-abort errors, logs a warning and forwards the previous data unchanged; the fold also breaks the moment data becomes empty, so remaining interceptors in that pass are never called.
 - **`forwardOneWay`** (`conn_handler.go`): the per-direction read loop for `plain`/`tls`/`tls-mux`; hands every chunk to a `chainForwarder` (see "Buffering Interceptors" above). A clean `io.EOF` is a half-close: it waits for held data, then shuts down the write side of the destination (`closeWrite`: FIN, or `close_notify` for a `*tls.Conn`) and ends only this direction. Data returned together with an error is forwarded before the error is looked at.
-- **`forwardDetectTls`**: the up flow uses `BufferedConn.Peek()` to look for a TLS Client Hello without consuming bytes; the upgrade/downgrade machinery is described under "TLS Shutdown and Half-Close". The two `tls.Server`/`tls.Client` handshakes wrap their transports in `tlsRecordConn`.
+- **`forwardDetectTls`**: the up flow uses `BufferedConn.Peek()` to search each read for a complete TLS Client Hello record without consuming bytes (`DetectClientHello` with `search=true`); a plaintext prefix in the same read is forwarded through the interceptors first, trailing bytes stay buffered for the handshake. A Client Hello split across reads is not detected; the upgrade/downgrade machinery is described under "TLS Shutdown and Half-Close". The two `tls.Server`/`tls.Client` handshakes wrap their transports in `tlsRecordConn`.
 - **`runFlows` / `terminate()`**: every mode runs one direction on the `HandleConnection` goroutine and one in a goroutine. A flow returning an error calls `terminate()` (`sync.Once`: sets deadlines on both raw conns and closes `done`), which wakes the flow still blocked in `Read`. A flow returning `nil` ended its own direction cleanly (half-close); the other one may then continue for up to the half-close timeout (`defaultHalfCloseTimeout`, 5 s, per-handler override for tests), and the timeout is extended while a buffering interceptor holds data. `wg` counts only the goroutine flow, and `notifyConnTerminated` runs after `runFlows` has waited for it — interceptors reacting to `ConnectionTerminated` can rely on no `Intercept()` still running for that connection.
 - **`tlsRecordConn`** (`proxy/tls_record_conn.go`): `detecttls` wraps the transport handed to `tls.Server`/`tls.Client` in it so a `Read` never crosses a TLS record boundary. `tls.Conn` reads ahead into a private buffer, which would swallow plaintext (or a new `ClientHello`) that follows a `close_notify`.
 - **`BufferedConn`**: if the underlying `Read` returns data together with an error, the data is served first and the error is reported once the buffer is drained.
@@ -600,15 +600,6 @@ Known gaps and deferred work.
   leaks into the new TLS session and later plaintext never overtakes held TLS data; (3) tests for
   releases during a pause, during `CloseWrite`, EOF with held data, upgrade with held data.
 - **`detecttls` shutdown/upgrade cycles: known limitations and open questions.**
-  - The state checks for a `ClientHello` (both directions must be `fwdPlain`/`fwdTlsCloseNotify`)
-    and the prefix handling in `forwardDetectTlsUp` sit inside `if result.StartIndex > 0`, which
-    `search=false` (the only call) never takes, so they are dead code. A `ClientHello` in a bad
-    state still ends the connection, but late and by side effect: with the server side still in
-    TLS the proxy completes the downstream handshake and then fails writing to the leg whose write
-    side was shut down; with the server side already ended, the up flow's `downEnded` wait fails
-    the upgrade. Moving the two checks above the `if` would fail fast, before the drain and the
-    handshakes. Covered by `TestDetectTls_UpgradeWhileServerStillTlsEndsConnection` and
-    `TestDetectTls_UpgradeAfterUpstreamEndedDoesNotHang`.
   - The half-close timeout is fixed (5 s, from the first clean end), not idle-based and not
     configurable; it can cut off a legitimately slow response after a half-close.
   - `ConnectionTerminated` sees `ConnInfo.TLS == nil` for a connection that has downgraded (it

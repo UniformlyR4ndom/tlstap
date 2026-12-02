@@ -194,14 +194,14 @@ func (h *ConnHandler) forwardDetectTls(conn net.Conn) error {
 	}
 
 	h.runFlows(
-		func() error { return h.forwardDetectTlsUp(bufConnDown, false) },
+		func() error { return h.forwardDetectTlsUp(bufConnDown) },
 		h.forwardDetectTlsDown,
 	)
 	h.notifyConnTerminated()
 	return nil
 }
 
-func (h *ConnHandler) forwardDetectTlsUp(connDown *BufferedConn, search bool) error {
+func (h *ConnHandler) forwardDetectTlsUp(connDown *BufferedConn) error {
 	buf := make([]byte, bufSize)
 	connInfo := NewConnInfo(connDown.RemoteAddr(), h.ConnUpRead.RemoteAddr(), h.ConnId, tlsInfoFromConn(connDown))
 	for {
@@ -220,7 +220,7 @@ func (h *ConnHandler) forwardDetectTlsUp(connDown *BufferedConn, search bool) er
 			continue
 		}
 
-		result := DetectClientHello(buf[:peeked], true, search)
+		result := DetectClientHello(buf[:peeked], true, true)
 		if result == nil || len(result.SupportedVersions) == 0 {
 			read, err := connDown.Read(buf[:peeked])
 			assert.Assertf(err == nil, "Unexpected error: %v. This is a bug.", err)
@@ -239,16 +239,6 @@ func (h *ConnHandler) forwardDetectTlsUp(connDown *BufferedConn, search bool) er
 
 		// TLS client hello detected
 		if result.StartIndex > 0 {
-			if st := h.stateUp.Load(); st != fwdPlain && st != fwdTlsCloseNotify {
-				h.logger.Error("Got ClientHello for in unexpected state. Terminating connection.")
-				return errors.New("got ClientHello in unexpected upstream-flow state")
-			}
-
-			if st := h.stateDown.Load(); st != fwdPlain && st != fwdTlsCloseNotify {
-				h.logger.Error("Got ClientHello for in unexpected state. Terminating connection.")
-				return errors.New("got ClientHello in unexpected downstream-flow state")
-			}
-
 			read, err := connDown.Read(buf[:result.StartIndex])
 			assert.Assertf(err == nil, "Unexpected error: %v. This is a bug.", err)
 			assert.Assertf(read == result.StartIndex, "Expected to read %d bytes but read %d. This is a bug.", result.StartIndex, read)
@@ -260,6 +250,14 @@ func (h *ConnHandler) forwardDetectTlsUp(connDown *BufferedConn, search bool) er
 			case len(data) > 0:
 				h.ConnUpWrite.Write(data)
 			}
+		}
+
+		st := h.stateUp.Load()
+		assert.Assertf(st == fwdPlain || st == fwdTlsCloseNotify, "Up flow in state %d while detecting ClientHello. This is a bug.", st)
+
+		if st := h.stateDown.Load(); st != fwdPlain && st != fwdTlsCloseNotify {
+			h.logger.Error("%d: Got ClientHello while the server side cannot be upgraded (state %d). Terminating connection.", h.ConnId, st)
+			return errors.New("got ClientHello in unexpected downstream-flow state")
 		}
 
 		h.logger.Debug("%d: TLS Client hello detected: %s", h.ConnId, hex.EncodeToString(result.ClientHello))

@@ -20,8 +20,8 @@
 
 ## `detecttls`
 
-- **Client Hello detection** only works if a single read contains exactly one complete
-  Client Hello record; see [Client Hello detection](modes.md#client-hello-detection).
+- **Client Hello detection** only works if a single read contains a complete Client
+  Hello record; see [Client Hello detection](modes.md#client-hello-detection).
 - **No `tamper`** (or other interceptors that hold data) in this mode.
 - **Re-upgrade** only works while both directions are plaintext; otherwise the
   connection is closed.
