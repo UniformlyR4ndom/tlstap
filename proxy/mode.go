@@ -16,7 +16,7 @@ func (m Mode) String() string {
 	case ModeTls:
 		return "tls"
 	case ModeDetectTls:
-		return "dectecttls"
+		return "detecttls"
 	case ModeMux:
 		return "mux"
 	}
