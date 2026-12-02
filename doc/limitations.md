@@ -6,6 +6,11 @@
   for every connection and doesn't generate certificates per server name. Use `tls-mux`
   with per-handler server configs to present different certificates for different
   server names.
+- **Client certificates aren't mirrored.** Whether *tlstap* asks the client for a
+  certificate is fixed by the server config's `client-auth`, not by whether the upstream
+  server asks, and a client's certificate can't be passed on upstream. Upstream,
+  *tlstap* sends its configured client certificate or none; a request is logged as a
+  warning. See [TLS client configuration](config.md#tls-client-configuration).
 - **Channel binding detects interception.** Authentication that is bound to the TLS
   session or certificate (e.g. PostgreSQL's `SCRAM-SHA-256-PLUS`, which `psql` uses by
   default when the server offers it) fails through *tlstap*, unless *tlstap* presents the

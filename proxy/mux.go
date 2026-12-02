@@ -37,25 +37,6 @@ func (h *Handler) MatchesSni(sni string) bool {
 	return false
 }
 
-func (h *Handler) getClientCertificate(info *tls.CertificateRequestInfo) (*tls.Certificate, error) {
-	h.Logger.Debug("Received Certificate Request:\n%s", certRequestInfoToString(info, "  "))
-	var cert *tls.Certificate
-	if h.ClientConfig != nil && len(h.ClientConfig.Certificates) > 0 {
-		cert = &h.ClientConfig.Certificates[0]
-		chain := []tls.Certificate{*cert}
-		h.Logger.Debug("Using client certificate:\n%s", chainToString(chain, "  "))
-	} else {
-		h.Logger.Error("No client certificate configured")
-	}
-
-	var err error
-	if cert == nil {
-		err = fmt.Errorf("Cannot provide cert")
-	}
-
-	return cert, err
-}
-
 type Mux struct {
 	handlers []Handler
 	proxy    *Proxy

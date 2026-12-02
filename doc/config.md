@@ -123,7 +123,7 @@ Used for the TLS session between the client and *tlstap*.
 |---|---|
 | `cert-pem`, `cert-key` | **Required.** Certificate (or chain) and key in PEM format that *tlstap* presents to clients. The same certificate is used for every connection; *tlstap* doesn't generate certificates per server name. Use `tls-mux` with per-handler server configs to present different certificates for different server names. |
 | `client-roots` | Comma-separated list of PEM files used to verify client certificates. |
-| `client-auth` | Client certificate policy (see [`tls.ClientAuthType`](https://pkg.go.dev/crypto/tls#ClientAuthType)): `none` (default), `request`, `require-any`, `verify-if-given`, `require-and-verify`. |
+| `client-auth` | Client certificate policy (see [`tls.ClientAuthType`](https://pkg.go.dev/crypto/tls#ClientAuthType)): `none` (default), `request`, `require-any`, `verify-if-given`, `require-and-verify`. Fixed per config: *tlstap* doesn't ask the client for a certificate just because the upstream server asks it for one, and can't forward a client's certificate upstream (it lacks the client's key). |
 | `alpn-preference` | Protocols to accept, by preference. The first protocol in this list that the client also offers is selected. Incompatible with `alpn-probe`. |
 | `alpn-probe` | If the client config has `alpn-passthrough` set, open a probe connection to the upstream server with the protocols the client offered, and select the protocol the upstream picks. Incompatible with `alpn-preference`. |
 | `alpn-probe-cache` | Cache probe results, one per ordered list of offered protocols. This may give wrong results behind load balancers that forward to servers with different TLS configurations. |
@@ -158,7 +158,7 @@ Used for the TLS session between *tlstap* and the upstream server.
 
 | Key | Description |
 |---|---|
-| `cert-pem`, `cert-key` | Client certificate (or chain) and key, sent if the upstream server requests one. |
+| `cert-pem`, `cert-key` | Client certificate (or chain) and key, sent if the upstream server requests one. Without them, *tlstap* answers a request with no certificate, like a client that has none; the server decides whether to continue. Either way, a request is logged as a warning, and if the server then ends the connection with a TLS alert after getting no certificate, a second warning points that out. |
 | `roots` | Comma-separated list of CA certificates for verifying the server. Defaults to the system trust store. |
 | `skip-verify` | Don't verify the server certificate (default `false`). |
 | `min-version`, `max-version` | As for the server configuration. |

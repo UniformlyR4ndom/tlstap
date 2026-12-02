@@ -104,10 +104,6 @@ func (p *Proxy) Start() error {
 			return err
 		}
 
-		if tlsClientConfig != nil {
-			tlsClientConfig.GetClientCertificate = p.getClientCertificate
-		}
-
 	case ModeMux:
 		if p.Config.Server == nil {
 			p.logger.Warn("No default TLS server configuration available. No fallback for mux possible.")
@@ -127,17 +123,9 @@ func (p *Proxy) Start() error {
 			return err
 		}
 
-		if tlsClientConfig != nil {
-			tlsClientConfig.GetClientCertificate = p.getClientCertificate
-		}
-
 		for _, h := range p.Mux.handlers {
 			if h.ServerConfig == nil && p.serverConfig == nil {
 				return fmt.Errorf("neither TLS server config nor fallback config defined for mux handler %s", h.Name)
-			}
-
-			if h.ClientConfig != nil {
-				h.ClientConfig.GetClientCertificate = h.getClientCertificate
 			}
 		}
 
@@ -569,25 +557,6 @@ func negotiateALPN(info *tls.ClientHelloInfo, serverConfig, clientConfig *tls.Co
 
 	logger.Warn("Multiple next protocols offered by client but neither alpn-preference nor alpn-probe configured")
 	return serverConfig, nil
-}
-
-func (p *Proxy) getClientCertificate(info *tls.CertificateRequestInfo) (*tls.Certificate, error) {
-	p.logger.Debug("Received Certificate Request:\n%s", certRequestInfoToString(info, "  "))
-	var cert *tls.Certificate
-	if p.clientConfig != nil && len(p.clientConfig.Certificates) > 0 {
-		cert = &p.clientConfig.Certificates[0]
-		chain := []tls.Certificate{*cert}
-		p.logger.Debug("Using client certificate:\n%s", chainToString(chain, "  "))
-	} else {
-		p.logger.Error("No client certificate configured")
-	}
-
-	var err error
-	if cert == nil {
-		err = fmt.Errorf("Cannot provide cert")
-	}
-
-	return cert, err
 }
 
 func logSni(connId uint32, logger *logging.Logger, config *tls.Config) {

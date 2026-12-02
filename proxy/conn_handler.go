@@ -84,6 +84,9 @@ type ConnHandler struct {
 	fwdUp   atomic.Pointer[chainForwarder]
 	fwdDown atomic.Pointer[chainForwarder]
 
+	// set once the upstream server requested a client certificate and none was sent
+	sentNoClientCert atomic.Bool
+
 	// only relevant for shutdown capability in detecttls mode
 	stateUp   atomic.Uint32
 	stateDown atomic.Uint32
@@ -137,8 +140,9 @@ func (h *ConnHandler) forwardTls(conn *tls.Conn) error {
 	h.TcpConnDown = conn
 	defer conn.Close()
 
-	connUp, err := tls.Dial("tcp", h.Setting.ConnectEndpoint, h.Setting.TlsClientConfig)
+	connUp, err := tls.Dial("tcp", h.Setting.ConnectEndpoint, h.upstreamTlsConfig())
 	if err != nil {
+		h.noteUpstreamRejection(err)
 		return err
 	}
 
@@ -338,9 +342,10 @@ func (h *ConnHandler) forwardDetectTlsUp(connDown *BufferedConn, connInfo *ConnI
 		}
 
 		// perform TLS client handshake towards server
-		tlsConnUp := tls.Client(&tlsRecordConn{Conn: h.ConnUpRead}, h.Setting.TlsClientConfig)
+		tlsConnUp := tls.Client(&tlsRecordConn{Conn: h.ConnUpRead}, h.upstreamTlsConfig())
 		if err = tlsConnUp.Handshake(); err != nil {
 			h.logger.Error("Error during TLS client handshake (towards server): %v", err)
+			h.noteUpstreamRejection(err)
 			return err
 		}
 
@@ -484,6 +489,7 @@ func (h *ConnHandler) forwardDetectTlsDown(connInfo *ConnInfo) error {
 
 		default:
 			h.logger.Error("Failed to read from upstream connection: %v", err)
+			h.noteUpstreamRejection(err)
 			return err
 		}
 	}
@@ -678,9 +684,44 @@ func (h *ConnHandler) forwardOneWay(srcConn, dstConn net.Conn, buf []byte, fwd c
 		default:
 			h.logger.Info("Terminating connection %d (%s <-> %s). Reason: %v", info.ConnID, info.SrcEndpoint, info.DstEndpoint, err)
 			h.eofEncounterd.Store(true)
+			if srcConn == h.ConnUpRead {
+				h.noteUpstreamRejection(err)
+			}
+
 			return err
 		}
 	}
+}
+
+// upstreamTlsConfig returns the TLS client config for this connection's upstream handshake, which
+// answers certificate requests on behalf of this connection.
+func (h *ConnHandler) upstreamTlsConfig() *tls.Config {
+	config := &tls.Config{}
+	if h.Setting.TlsClientConfig != nil {
+		config = h.Setting.TlsClientConfig.Clone()
+	}
+
+	config.GetClientCertificate = func(info *tls.CertificateRequestInfo) (*tls.Certificate, error) {
+		cert := answerCertificateRequest(h.logger, h.ConnId, config, info)
+		if len(cert.Certificate) == 0 {
+			h.sentNoClientCert.Store(true)
+		}
+
+		return cert, nil
+	}
+
+	return config
+}
+
+// noteUpstreamRejection points out a missing client certificate as a likely cause when err is a TLS
+// alert from the upstream server, which requested a certificate without getting one.
+func (h *ConnHandler) noteUpstreamRejection(err error) {
+	var opErr *net.OpError
+	if !errors.As(err, &opErr) || opErr.Op != "remote error" || !h.sentNoClientCert.CompareAndSwap(true, false) {
+		return
+	}
+
+	h.logger.Warn("Connection %d: the upstream server ended the connection with a TLS alert (%v). It had requested a client certificate, and none was sent because none is configured (cert-pem in the TLS client config).", h.ConnId, err)
 }
 
 // bufferingEntry records a BufferingInterceptor's position in an interceptor chain, resolved

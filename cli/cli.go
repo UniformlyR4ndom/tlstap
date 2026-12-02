@@ -737,10 +737,6 @@ func buildMuxHandler(muxSpec proxy.ResolvedMuxHandler, pConfig *proxy.ResolvedPr
 		Prober:           proxy.NewProber(muxSpec.Server.ALPNProbeCache),
 	}
 
-	if clientConfig != nil {
-		clientConfig.GetClientCertificate = handler.ClientConfig.GetClientCertificate
-	}
-
 	return handler, nil
 }
 

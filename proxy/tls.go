@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net"
 	"strings"
+
+	"tlstap/logging"
 )
 
 type DetectionResult struct {
@@ -344,4 +346,25 @@ func TlsVersionFromString(v string) (uint16, error) {
 	}
 
 	return 0, fmt.Errorf("invalid TLS version: %s", v)
+}
+
+// answerCertificateRequest returns the certificate to answer an upstream server's certificate request
+// with: the first one configured in clientConfig, or an empty one, which sends no certificate and
+// leaves it to the server whether to continue.
+func answerCertificateRequest(logger *logging.Logger, connID uint32, clientConfig *tls.Config, info *tls.CertificateRequestInfo) *tls.Certificate {
+	logger.Debug("Connection %d: received Certificate Request:\n%s", connID, certRequestInfoToString(info, "  "))
+	if clientConfig == nil || len(clientConfig.Certificates) == 0 {
+		logger.Warn("Connection %d: upstream server requested a client certificate. None is configured, so none is sent; the server may still reject the handshake.", connID)
+		return &tls.Certificate{}
+	}
+
+	cert := &clientConfig.Certificates[0]
+	subject := "unparsable certificate"
+	if leaf, err := x509.ParseCertificate(cert.Certificate[0]); err == nil {
+		subject = leaf.Subject.String()
+	}
+
+	logger.Warn("Connection %d: upstream server requested a client certificate. Sending the configured one (%s).", connID, subject)
+	logger.Debug("Using client certificate:\n%s", chainToString([]tls.Certificate{*cert}, "  "))
+	return cert
 }
