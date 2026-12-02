@@ -420,10 +420,11 @@ func (p *Proxy) newHandler(mode Mode, mux *Mux, serverName string) (*ConnHandler
 
 	handler := ConnHandler{
 		Setting: ConnSettings{
-			ConnectEndpoint: connect,
-			Mode:            mode,
-			TlsClientConfig: clientConfig,
-			TlsServerConfig: serverConfig,
+			ConnectEndpoint:  connect,
+			Mode:             mode,
+			ClientHelloGrace: p.Config.ClientHelloGrace,
+			TlsClientConfig:  clientConfig,
+			TlsServerConfig:  serverConfig,
 		},
 		InterceptorsUp:   iUp,
 		InterceptorsDown: iDown,

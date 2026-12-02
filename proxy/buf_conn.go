@@ -1,7 +1,9 @@
 package proxy
 
 import (
+	"errors"
 	"net"
+	"os"
 
 	"github.com/smallnest/ringbuffer"
 
@@ -58,6 +60,35 @@ func (bc *BufferedConn) fillBuf() error {
 		_, werr := bc.ReadBuf.Write(bc.tmpBuf[:n])
 		assert.Assertf(werr == nil, "Failed to buffer %d bytes into an empty buffer: %v. This is a bug.", n, werr)
 		bc.pendingErr = err
+		return nil
+	}
+
+	return err
+}
+
+// ReadMore appends the data of one read from the underlying conn to ReadBuf, which may hold data
+// already. A deadline error is only returned; any other error is also kept, like in Read, to be
+// reported once ReadBuf is drained.
+func (bc *BufferedConn) ReadMore() error {
+	if bc.pendingErr != nil {
+		return bc.pendingErr
+	}
+
+	free := bc.ReadBuf.Free()
+	assert.Assertf(free > 0, "No space left to buffer more data. This is a bug.")
+
+	n, err := bc.Conn.Read(bc.tmpBuf[:min(free, len(bc.tmpBuf))])
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		if n > 0 {
+			err = nil
+		}
+	} else {
+		bc.pendingErr = err
+	}
+
+	if n > 0 {
+		_, werr := bc.ReadBuf.Write(bc.tmpBuf[:n])
+		assert.Assertf(werr == nil, "Failed to buffer %d bytes into %d free bytes: %v. This is a bug.", n, free, werr)
 		return nil
 	}
 

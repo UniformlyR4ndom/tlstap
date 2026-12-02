@@ -158,6 +158,14 @@ func StartWithCli(interceptorCallback InterceptorCallback) {
 			pConfig.ConnectEndpoint = &config.ConnectEndpoint
 		}
 
+		if config.ClientHelloGraceMs < 0 {
+			mainLogger.Fatal("Proxy '%s': clienthello-grace-ms must not be negative.", configName)
+		}
+		if config.ClientHelloGraceMs > 0 && config.Mode != "detecttls" {
+			mainLogger.Warn("Proxy '%s': clienthello-grace-ms only applies in mode detecttls; ignored.", configName)
+		}
+		pConfig.ClientHelloGrace = time.Duration(config.ClientHelloGraceMs) * time.Millisecond
+
 		if config.ServerRef != "" {
 			server, ok := configFile.TlsServerConfigs[config.ServerRef]
 			if !ok {

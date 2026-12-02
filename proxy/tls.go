@@ -59,6 +59,53 @@ func DetectClientHello(data []byte, thorough, search bool) *DetectionResult {
 	return &result
 }
 
+// Minimum and maximum length of a ClientHello record's payload (handshake header included).
+const (
+	minClientHelloRecordLen = 4 + 2 + 32 + 1 + 2 + 1
+	maxClientHelloRecordLen = 1 << 14
+)
+
+// FindPartialClientHello returns the start index of the earliest tail of data, at least 3 bytes long,
+// that is the incomplete beginning of a ClientHello record as far as the record and handshake headers
+// (the first 11 bytes) go, or -1 if there is none.
+func FindPartialClientHello(data []byte) int {
+	for i := 0; i+3 <= len(data); i++ {
+		if data[i] == 0x16 && isPartialClientHello(data[i:]) {
+			return i
+		}
+	}
+
+	return -1
+}
+
+func isPartialClientHello(data []byte) bool {
+	if !isValidTLSVersion(readUint16(data, 1)) {
+		return false
+	}
+
+	if len(data) < 5 {
+		return true
+	}
+
+	recordLen := int(readUint16(data, 3))
+	if recordLen < minClientHelloRecordLen || recordLen > maxClientHelloRecordLen || len(data) >= recordLen+5 {
+		return false
+	}
+
+	if len(data) >= 6 && data[5] != 0x01 {
+		return false
+	}
+
+	if len(data) >= 9 {
+		hsLen := int(data[6])<<16 | int(data[7])<<8 | int(data[8])
+		if hsLen+4 != recordLen {
+			return false
+		}
+	}
+
+	return len(data) < 11 || isValidTLSVersion(readUint16(data, 9))
+}
+
 func isValidTLSVersion(version uint16) bool {
 	major, minor := uint8(version>>8), uint8(version)
 	return (major == 2 && minor == 0) || (major == 3 && minor <= 4)

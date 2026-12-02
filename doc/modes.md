@@ -74,17 +74,17 @@ A Client Hello is detected if a single read from the client contains one complet
 Client Hello record. Other data may come before or after it in the same read:
 
 ```
--------------------------------------------
+---------------------------------------
 | some data | Client Hello | more data |
--------------------------------------------
+---------------------------------------
 ```
 
 Data before the Client Hello is forwarded to the server as plaintext (through the
 interceptors) before the upgrade starts. Data after it is treated as part of the TLS
 session.
 
-If the Client Hello is split across multiple reads, it is not detected and is forwarded
-as plain data:
+A Client Hello can also be split across multiple reads, e.g. when a large one (as sent
+by browsers with post-quantum key exchange) doesn't fit into one TCP segment:
 
 ```
 -----------------------   -----------------------
@@ -92,13 +92,19 @@ as plain data:
 -----------------------   -----------------------
 ```
 
-Clients usually send the Client Hello on its own once the upgrade exchange (e.g.
-`STARTTLS`) has completed, so this rarely matters in practice.
+By default, it is then not detected and is forwarded as plain data: the client's
+handshake goes through to the server unintercepted. Set `clienthello-grace-ms` on the
+proxy (see [Proxies](config.md#proxies)) to wait for the rest: if a read ends with what
+could be the beginning of a Client Hello (at least 3 bytes, consistent with the record
+and handshake headers as far as they go), *tlstap* holds those bytes back for up to that
+many milliseconds. Data before them is forwarded right away. If the Client Hello is
+completed in time, the connection is upgraded; otherwise, or as soon as further data
+shows it isn't one, the held bytes are forwarded as plain data. A false match therefore
+only delays a few bytes, by at most the grace period. Values between 200 and 2000 ms are
+a reasonable choice.
 
-The fragmentation restriction is fundamental: a partial Client Hello can't be detected
-reliably, and by the time enough of it has arrived, the first part may already have been
-forwarded to the server. Intercepting at that point would need a custom TLS
-implementation.
+A Client Hello whose first part is shorter than 3 bytes, or one spread over several TLS
+records, is not detected.
 
 ### Testing `detecttls`
 

@@ -1,6 +1,9 @@
 package proxy
 
-import "regexp"
+import (
+	"regexp"
+	"time"
+)
 
 type ConfigFile struct {
 	// The available proxy configurations.
@@ -99,6 +102,10 @@ type ProxyConfig struct {
 
 	// References to interceptors to use
 	InterceptorRefs []string `json:"interceptors"`
+
+	// Only in mode 'detecttls': how long to wait for the rest of a ClientHello whose beginning ends a
+	// read, before forwarding it as plain data. 0 (default) disables waiting.
+	ClientHelloGraceMs int `json:"clienthello-grace-ms"`
 
 	// TLS multiplexer (only available in mode 'tls-mux').
 	// Depending on the SNI information different TLS configurations can be used
@@ -257,6 +264,8 @@ type ResolvedProxyConfig struct {
 	LogLevel string
 	LogTime  bool
 	LogFile  string
+
+	ClientHelloGrace time.Duration
 
 	Interceptors []InterceptorConfig
 	Server       *TlsServerConfig

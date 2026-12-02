@@ -204,7 +204,19 @@ func (h *ConnHandler) forwardDetectTls(conn net.Conn) error {
 func (h *ConnHandler) forwardDetectTlsUp(connDown *BufferedConn) error {
 	buf := make([]byte, bufSize)
 	connInfo := NewConnInfo(connDown.RemoteAddr(), h.ConnUpRead.RemoteAddr(), h.ConnId, tlsInfoFromConn(connDown))
+
+	// while non-zero, the beginning of a ClientHello is held back until then, and is the read deadline
+	var holdUntil time.Time
+	readMore := false
 	for {
+		if readMore {
+			readMore = false
+			if err := connDown.ReadMore(); err != nil {
+				// ends the hold; an error ReadMore keeps is reported once the held data is forwarded
+				holdUntil = time.Now()
+			}
+		}
+
 		peeked, err := connDown.Peek(buf)
 		if errors.Is(err, io.EOF) {
 			h.logger.Debug("Downstream connection %d closed its write side. Half-closing upstream.", h.ConnId)
@@ -222,34 +234,43 @@ func (h *ConnHandler) forwardDetectTlsUp(connDown *BufferedConn) error {
 
 		result := DetectClientHello(buf[:peeked], true, true)
 		if result == nil || len(result.SupportedVersions) == 0 {
-			read, err := connDown.Read(buf[:peeked])
-			assert.Assertf(err == nil, "Unexpected error: %v. This is a bug.", err)
-			assert.Assertf(read == peeked, "Peeked %d bytes but read %d bytes. This is a bug.", peeked, read)
-			h.stateUp.CompareAndSwap(fwdTlsCloseNotify, fwdPlain)
+			if h.Setting.ClientHelloGrace > 0 && (holdUntil.IsZero() || time.Now().Before(holdUntil)) {
+				if idx := FindPartialClientHello(buf[:peeked]); idx >= 0 {
+					if holdUntil.IsZero() {
+						h.logger.Debug("%d: Possible partial ClientHello, holding it back for up to %v.", h.ConnId, h.Setting.ClientHelloGrace)
+						holdUntil = time.Now().Add(h.Setting.ClientHelloGrace)
+						if err := h.setDownReadDeadline(holdUntil); err != nil {
+							return err
+						}
+					}
 
-			switch data, err := h.intercept(h.InterceptorsUp, buf[:read], &connInfo); {
-			case err != nil:
+					if err := h.forwardBuffered(connDown, buf, idx, &connInfo); err != nil {
+						return err
+					}
+
+					readMore = true
+					continue
+				}
+			}
+
+			if err := h.endHold(&holdUntil); err != nil {
 				return err
-			case len(data) > 0:
-				h.ConnUpWrite.Write(data)
+			}
+
+			if err := h.forwardBuffered(connDown, buf, peeked, &connInfo); err != nil {
+				return err
 			}
 
 			continue
 		}
 
 		// TLS client hello detected
-		if result.StartIndex > 0 {
-			read, err := connDown.Read(buf[:result.StartIndex])
-			assert.Assertf(err == nil, "Unexpected error: %v. This is a bug.", err)
-			assert.Assertf(read == result.StartIndex, "Expected to read %d bytes but read %d. This is a bug.", result.StartIndex, read)
-			h.stateUp.CompareAndSwap(fwdTlsCloseNotify, fwdPlain)
+		if err := h.endHold(&holdUntil); err != nil {
+			return err
+		}
 
-			switch data, err := h.intercept(h.InterceptorsUp, buf[:read], &connInfo); {
-			case err != nil:
-				return err
-			case len(data) > 0:
-				h.ConnUpWrite.Write(data)
-			}
+		if err := h.forwardBuffered(connDown, buf, result.StartIndex, &connInfo); err != nil {
+			return err
 		}
 
 		st := h.stateUp.Load()
@@ -327,6 +348,49 @@ func (h *ConnHandler) forwardDetectTlsUp(connDown *BufferedConn) error {
 		} else {
 			return err
 		}
+	}
+}
+
+// forwardBuffered forwards the first n buffered bytes of connDown upstream as plaintext.
+func (h *ConnHandler) forwardBuffered(connDown *BufferedConn, buf []byte, n int, info *ConnInfo) error {
+	if n == 0 {
+		return nil
+	}
+
+	read, err := connDown.Read(buf[:n])
+	assert.Assertf(err == nil, "Unexpected error: %v. This is a bug.", err)
+	assert.Assertf(read == n, "Expected to read %d buffered bytes but read %d. This is a bug.", n, read)
+	h.stateUp.CompareAndSwap(fwdTlsCloseNotify, fwdPlain)
+
+	switch data, err := h.intercept(h.InterceptorsUp, buf[:read], info); {
+	case err != nil:
+		return err
+	case len(data) > 0:
+		h.ConnUpWrite.Write(data)
+	}
+
+	return nil
+}
+
+// endHold ends a ClientHello hold, if one is active, clearing its read deadline.
+func (h *ConnHandler) endHold(holdUntil *time.Time) error {
+	if holdUntil.IsZero() {
+		return nil
+	}
+
+	*holdUntil = time.Time{}
+	return h.setDownReadDeadline(time.Time{})
+}
+
+// setDownReadDeadline sets the read deadline of the raw downstream conn. It fails once terminate() has
+// run, leaving terminate()'s own deadline in place.
+func (h *ConnHandler) setDownReadDeadline(t time.Time) error {
+	h.TcpConnDown.SetReadDeadline(t)
+	select {
+	case <-h.done:
+		return errors.New("connection terminated")
+	default:
+		return nil
 	}
 }
 
@@ -728,12 +792,14 @@ func closeWrite(conn net.Conn) error {
 func (h *ConnHandler) terminate() {
 	h.terminator.Do(
 		func() {
-			now := time.Now()
+			// closed first: a flow that sets its own deadline and then finds done open can rely on the
+			// deadlines below replacing it
+			close(h.done)
 
 			// TcpConnDown and TcpConnUp are set in any mode but only really used in detecttls mode
+			now := time.Now()
 			h.TcpConnDown.SetDeadline(now)
 			h.TcpConnUp.SetDeadline(now)
-			close(h.done)
 		})
 }
 

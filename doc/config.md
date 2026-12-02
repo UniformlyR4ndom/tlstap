@@ -62,6 +62,7 @@ be shared by several proxies. The Go structs behind all of this are in
 | `logfile` | Write this proxy's log to a file instead of stdout. |
 | `server` | Name of a TLS server configuration (the side facing the client). Required for `tls` and `detecttls`. |
 | `client` | Name of a TLS client configuration (the side facing the upstream server). Required for `tls` and `detecttls`. |
+| `clienthello-grace-ms` | `detecttls` only: how long to hold back the beginning of a Client Hello split across reads while waiting for the rest; see [Client Hello detection](modes.md#client-hello-detection). `0` (default) disables waiting. |
 | `interceptors` | Ordered list of interceptor names (keys of the top-level `interceptors` section). Each chunk passes through them in this order; see [Interceptors](#interceptors). |
 | `mux` | SNI-based routing; only for `tls-mux`. See below. |
 
