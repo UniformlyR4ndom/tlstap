@@ -22,7 +22,8 @@
 
 - **Client Hello detection** only works if a single read contains a complete Client
   Hello record, unless `clienthello-grace-ms` is set; see [Client Hello detection](modes.md#client-hello-detection).
-- **No `tamper`** (or other interceptors that hold data) in this mode.
+- **`tamper`** (or other interceptors that hold data) only sees each direction until that
+  direction's TLS session ends; see [`detecttls`](modes.md#detecttls).
 - **Re-upgrade** only works while both directions are plaintext; otherwise the
   connection is closed.
 - **Upgrade delay:** before an upgrade, *tlstap* waits until the server has been silent

@@ -358,11 +358,8 @@ func (p *Proxy) startTlsMuxProxy(mux *Mux) error {
 func (p *Proxy) validateBufferingChains() error {
 	check := func(what string, chain []Interceptor) error {
 		n := len(scanBuffering(chain))
-		switch {
-		case n > 1:
+		if n > 1 {
 			return fmt.Errorf("%s: at most one buffering interceptor is supported per direction, got %d", what, n)
-		case n > 0 && p.Mode == ModeDetectTls:
-			return fmt.Errorf("%s: buffering interceptors are not supported in detecttls mode", what)
 		}
 
 		return nil

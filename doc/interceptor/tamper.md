@@ -31,9 +31,10 @@ it, edit it, forward it, drop it, or close the connection. You can do this by ha
 
 Restrictions:
 
-- `tamper` can't be used in [`detecttls`](../modes.md#detecttls) proxies, and only one
-  `tamper` instance per direction per proxy is allowed. The proxy refuses to start
-  otherwise.
+- Only one `tamper` instance per direction per proxy is allowed. The proxy refuses to
+  start otherwise.
+- In [`detecttls`](../modes.md#detecttls) proxies, `tamper` stops seeing a direction once
+  that direction's TLS session ends (see there).
 - Holding data delays the connection, so clients and servers may hit their own timeouts.
 
 ## Watching and intercepting

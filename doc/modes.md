@@ -60,8 +60,16 @@ Each direction (client → server and server → client) has its own state:
 - **Re-upgrade:** a new Client Hello starts a new TLS session, but only if both
   directions are plain at that point. Otherwise the connection is closed.
 - `sni-passthrough` and `alpn-passthrough` are ignored in this mode.
-- Interceptors that hold data ([`tamper`](interceptor/tamper.md)) can't be used in this
-  mode; the proxy refuses to start.
+- Interceptors that hold data ([`tamper`](interceptor/tamper.md)) work in the plaintext
+  phase and in the first TLS session:
+  - Before an upgrade, *tlstap* waits until everything held in either direction has been
+    forwarded, so held plaintext always arrives before the TLS handshake. While you hold
+    data, the handshake waits too, and the client may time out.
+  - When a direction's TLS session ends, held data is forwarded first. From then on that
+    direction bypasses the holding interceptor for the rest of the connection (other
+    interceptors still see the data), and the log says so. This only has a visible effect
+    if the connection continues after the TLS session, in plaintext or with a new
+    session.
 
 ### Client Hello detection
 

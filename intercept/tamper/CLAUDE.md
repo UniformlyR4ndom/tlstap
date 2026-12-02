@@ -101,9 +101,9 @@ Interceptors" section for why that matters and how `ConnHandler` consumes `relCh
 `heldBuffer` sends on `relCh` (capacity 1) while holding its own lock; `ConnHandler` never calls
 `Intercept()` while holding a lock the release worker needs, so a blocked send always drains.
 `ConnectionTerminated` runs only after both directions' forwarding goroutines have returned, so no
-`Intercept()` can still be appending to a buffer that `close()` is about to close. Tamper is only
-supported in `plain`, `tls` and `tls-mux` mode (not `detecttls`), with at most one buffering
-interceptor per direction chain.
+`Intercept()` can still be appending to a buffer that `close()` is about to close. At most one buffering
+interceptor per direction chain. In `detecttls`, a direction bypasses tamper once its TLS session
+ends (see "Buffering Interceptors" in the root `CLAUDE.md`); tamper isn't told about it.
 
 **A held buffer's bytes are never pushed inline** — `held` and `stream-list` are pure
 metadata, specifically so that (re)connecting to control at any time is enough to

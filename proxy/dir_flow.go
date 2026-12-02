@@ -24,6 +24,18 @@ type chainForwarder interface {
 	// hasHeld reports whether the chain currently holds data.
 	hasHeld() bool
 
+	// destination returns the conn the output is written to.
+	destination() net.Conn
+
+	// setDestination switches the conn the output is written to and the TLS info of the direction's
+	// ConnInfo, together and safely against releases in flight.
+	setDestination(dst net.Conn, tlsInfo *TLSInfo)
+
+	// bypass returns the forwarder to use instead of this one from now on, which skips the buffering
+	// interceptor, if any. Nothing may be held when it is called; the returned forwarder takes over
+	// what close would do.
+	bypass() chainForwarder
+
 	// close must be called once the direction is done.
 	close()
 }
@@ -48,9 +60,16 @@ func (f *plainForwarder) forward(data []byte) error {
 	return nil
 }
 
-func (f *plainForwarder) waitDrained() error { return nil }
-func (f *plainForwarder) hasHeld() bool      { return false }
-func (f *plainForwarder) close()             {}
+func (f *plainForwarder) waitDrained() error     { return nil }
+func (f *plainForwarder) hasHeld() bool          { return false }
+func (f *plainForwarder) destination() net.Conn  { return f.dst }
+func (f *plainForwarder) bypass() chainForwarder { return f }
+func (f *plainForwarder) close()                 {}
+
+func (f *plainForwarder) setDestination(dst net.Conn, tlsInfo *TLSInfo) {
+	f.dst = dst
+	f.info.TLS = tlsInfo
+}
 
 func (h *ConnHandler) newForwarder(interceptors []Interceptor, buffering []bufferingEntry, info *ConnInfo, dst net.Conn) chainForwarder {
 	if len(buffering) == 0 {
@@ -276,6 +295,28 @@ func (f *dirFlow) hasHeld() bool {
 
 	f.sync()
 	return false
+}
+
+func (f *dirFlow) destination() net.Conn {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.dst
+}
+
+func (f *dirFlow) setDestination(dst net.Conn, tlsInfo *TLSInfo) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dst = dst
+	f.info.TLS = tlsInfo
+}
+
+func (f *dirFlow) bypass() chainForwarder {
+	assert.Assertf(!f.bi.HasPending(f.info), "Bypassing a buffering interceptor that still holds data. This is a bug.")
+	f.close()
+
+	f.h.logger.Info("Connection %d (%s -> %s): TLS session ended; bypassing %T for the rest of this connection in this direction.", f.info.ConnID, f.info.SrcEndpoint, f.info.DstEndpoint, f.bi)
+	chain := append(append([]Interceptor{}, f.interceptors[:f.idx]...), f.interceptors[f.idx+1:]...)
+	return &plainForwarder{h: f.h, interceptors: chain, info: f.info, dst: f.destination()}
 }
 
 func (f *dirFlow) close() {

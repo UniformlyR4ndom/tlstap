@@ -227,10 +227,12 @@ returned together with an EOF is always forwarded first.
     `TcpConnUp`, and waits for `upgradeAckChan`, then drains the upstream (`drainConn`, until quiet for
     `drainTimeoutMs`), runs both handshakes, swaps the conns and signals completion. Waits also
     select on `done` (closed by `terminate()`) and, for the ack, on `downEnded` (closed when the
-    down flow returns), so neither side can be stranded. The downstream TLS info for the down
-    flow is handed over through `tlsInfoDown`, written before the completion signal.
+    down flow returns), so neither side can be stranded. The new conns and the TLS info go to both
+    directions' forwarders (`setDestination`) before the completion signal.
   - `ConnectionUpgraded` fires on every (re-)upgrade; there is no downgrade hook.
-  - Buffering interceptors are rejected in this mode for now (see "Buffering Interceptors").
+  - Every interceptor call goes through the direction's forwarder (`h.fwdUp`/`h.fwdDown`), which
+    also holds the write side (the `ConnUpWrite`/`ConnDownWrite` fields stay unset). Buffering
+    interceptors are supported until a direction's TLS session ends; see "Buffering Interceptors".
 
 **Manual testing** (`test/echoserver-framed-cli`, `test/echoclient-framed-cli`; framed echo, one
 line per message, triggers are substrings of a message; configs in `server-config.json` /
@@ -305,10 +307,20 @@ interface) hit exactly this limit, holding at most one chunk per direction at a 
 - Must close the channel returned by `ReleaseChannel` once `ConnectionTerminated` has fired for
   that `ConnID`, and never send on it afterward.
 
-**Supported scope:** `plain`, `tls`, `tls-mux`. At most one buffering interceptor per direction
-chain, and none in `detecttls` — both rejected by `Proxy.validateBufferingChains` at `Start()`
-(`forwardDetectTls` also refuses defensively). Extending this to `detecttls` is a TODO (see "TODO"): it reuses `dirFlow` and needs
-flush-before-transition rules.
+**Supported scope:** all modes, at most one buffering interceptor per direction chain (rejected by
+`Proxy.validateBufferingChains` at `Start()` otherwise). In `detecttls` ("wait" policy: a held
+chunk stalls a transition until released, `tamper`'s `hold-timeout-ms` being the escape hatch):
+- Before an upgrade, the up flow waits until `fwdUp` holds nothing, pauses the down flow, drains
+  the server through `fwdDown` and waits until that holds nothing, then runs the handshakes, so
+  plaintext never ends up behind (or inside) the new TLS session.
+- A FIN in either direction waits for held data first, like `forwardOneWay`.
+- When a direction's TLS session ends (`close_notify`, or a bare TCP close at a record boundary,
+  i.e. normally at the end of every TLS connection), it waits for held data, sends `close_notify`
+  on the other leg, then **bypasses** the buffering interceptor for the rest of the connection
+  (`chainForwarder.bypass()`: a `plainForwarder` over the chain without it, logged at info). Per
+  direction; the other direction keeps it until its own session ends. A re-upgrade needs both
+  directions plain, so by then both are bypassed and transitions after the first TLS session never
+  involve held data.
 
 **`ConnHandler` mechanics** (`proxy/dir_flow.go`, `proxy/conn_handler.go`):
 - Every direction runs through a `chainForwarder` (`forward`, `waitDrained`, `hasHeld`,
@@ -588,18 +600,12 @@ Known gaps and deferred work.
   streams are WS tunnels (mirroring `http1-framer.js`'s `pendingMethods` tracking) and
   routing a tunnel stream's `DATA` payloads into that parser. Lower priority since a
   plain `new WebSocket(url)` still overwhelmingly bootstraps via HTTP/1.1 in practice.
-- **Buffering interceptors in `detecttls` mode.** Rejected at `Start()` today. Reuse `dirFlow`
-  (`proxy/dir_flow.go`); the reader flows stay synchronous, so the work is: (1) route every
-  direct `h.intercept` call site (plain loop, prefix read, `forwardTlsUpDowngradable`,
-  `drainConn`, the down flow) through a `chainForwarder`, with the destination looked up under
-  `dirFlow.mu` (a `func() net.Conn`) and every write-side swap made under that lock (the up flow
-  swaps `ConnDownWrite` during an upgrade, so it takes the down direction's lock too, always in
-  up-then-down order); (2) flush before transitions using `waitDrained` ("wait" policy — a held
-  chunk stalls the transition until released, `tamper`'s `hold-timeout-ms` being the escape
-  hatch): on a downgrade, that direction before `CloseWrite()`/the swap; on an upgrade, pause the
-  down flow, `drainConn`, then both directions, then handshake and swap, so held plaintext never
-  leaks into the new TLS session and later plaintext never overtakes held TLS data; (3) tests for
-  releases during a pause, during `CloseWrite`, EOF with held data, upgrade with held data.
+- **`detecttls` buffering: session end with the real `tamper` not manually verified.** The happy
+  path (holding in both directions in plaintext, held data across a STARTTLS upgrade, holding in
+  the TLS session) was checked in the web UI with the framed echo client/server; a TLS session end
+  with held data and the bypass afterwards are covered by Go tests with a fake only
+  (`proxy/detecttls_buffering_test.go`). The bypass is not visible to the interceptor (log line
+  only); a `ConnInfo` field or hook would let `tamper`'s UI show it.
 - **`detecttls` shutdown/upgrade cycles: known limitations and open questions.**
   - The half-close timeout is fixed (5 s, from the first clean end), not idle-based and not
     configurable; it can cut off a legitimately slow response after a half-close.

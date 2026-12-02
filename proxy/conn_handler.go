@@ -46,7 +46,8 @@ type ConnHandler struct {
 	bufferingDown []bufferingEntry
 
 	// treat reading and writing end separately to allow handling close_notify per direction
-	// in all modes except detecttls the Read and Write parts of a connection are identical
+	// in all modes except detecttls the Read and Write parts of a connection are identical; detecttls
+	// leaves the Write parts unset, as its forwarders hold the destinations
 	ConnUpRead    net.Conn
 	ConnUpWrite   net.Conn
 	ConnDownRead  net.Conn
@@ -79,8 +80,9 @@ type ConnHandler struct {
 	// closed when the down flow returns; lets a pending upgrade stop waiting for its ack
 	downEnded chan struct{}
 
-	// downstream TLS info of the latest upgrade; written before the upgrade-completion signal, read by the down flow after it
-	tlsInfoDown *TLSInfo
+	// detecttls: each direction's forwarder, replaced when the direction bypasses its buffering interceptor
+	fwdUp   atomic.Pointer[chainForwarder]
+	fwdDown atomic.Pointer[chainForwarder]
 
 	// only relevant for shutdown capability in detecttls mode
 	stateUp   atomic.Uint32
@@ -160,10 +162,6 @@ func (h *ConnHandler) forwardTls(conn *tls.Conn) error {
 }
 
 func (h *ConnHandler) forwardDetectTls(conn net.Conn) error {
-	if len(h.bufferingUp)+len(h.bufferingDown) > 0 {
-		return errors.New("buffering interceptors are not supported in detecttls mode")
-	}
-
 	h.stateUp.Store(fwdPlain)
 	h.stateDown.Store(fwdPlain)
 
@@ -173,7 +171,6 @@ func (h *ConnHandler) forwardDetectTls(conn net.Conn) error {
 
 	bufConnDown := NewBufConn(conn, bufSize)
 	h.ConnDownRead = bufConnDown
-	h.ConnDownWrite = bufConnDown
 	defer conn.Close()
 
 	connUp, err := net.Dial("tcp", h.Setting.ConnectEndpoint)
@@ -182,7 +179,6 @@ func (h *ConnHandler) forwardDetectTls(conn net.Conn) error {
 	}
 
 	h.ConnUpRead = connUp
-	h.ConnUpWrite = connUp
 	defer connUp.Close()
 
 	h.TcpConnDown = conn
@@ -193,17 +189,34 @@ func (h *ConnHandler) forwardDetectTls(conn net.Conn) error {
 		return err
 	}
 
+	infoUp := NewConnInfo(conn.RemoteAddr(), connUp.RemoteAddr(), h.ConnId, nil)
+	infoDown := NewConnInfo(connUp.RemoteAddr(), conn.RemoteAddr(), h.ConnId, nil)
+	storeFwd(&h.fwdUp, h.newForwarder(h.InterceptorsUp, h.bufferingUp, &infoUp, connUp))
+	storeFwd(&h.fwdDown, h.newForwarder(h.InterceptorsDown, h.bufferingDown, &infoDown, conn))
+	if len(h.bufferingUp)+len(h.bufferingDown) > 0 {
+		h.holdPending = func() bool { return loadFwd(&h.fwdUp).hasHeld() || loadFwd(&h.fwdDown).hasHeld() }
+	}
+
 	h.runFlows(
-		func() error { return h.forwardDetectTlsUp(bufConnDown) },
-		h.forwardDetectTlsDown,
+		func() error {
+			defer func() { loadFwd(&h.fwdUp).close() }()
+			return h.forwardDetectTlsUp(bufConnDown, &infoUp)
+		},
+		func() error {
+			defer func() { loadFwd(&h.fwdDown).close() }()
+			return h.forwardDetectTlsDown(&infoDown)
+		},
 	)
 	h.notifyConnTerminated()
 	return nil
 }
 
-func (h *ConnHandler) forwardDetectTlsUp(connDown *BufferedConn) error {
+func loadFwd(p *atomic.Pointer[chainForwarder]) chainForwarder { return *p.Load() }
+
+func storeFwd(p *atomic.Pointer[chainForwarder], f chainForwarder) { p.Store(&f) }
+
+func (h *ConnHandler) forwardDetectTlsUp(connDown *BufferedConn, connInfo *ConnInfo) error {
 	buf := make([]byte, bufSize)
-	connInfo := NewConnInfo(connDown.RemoteAddr(), h.ConnUpRead.RemoteAddr(), h.ConnId, tlsInfoFromConn(connDown))
 
 	// while non-zero, the beginning of a ClientHello is held back until then, and is the read deadline
 	var holdUntil time.Time
@@ -220,6 +233,10 @@ func (h *ConnHandler) forwardDetectTlsUp(connDown *BufferedConn) error {
 		peeked, err := connDown.Peek(buf)
 		if errors.Is(err, io.EOF) {
 			h.logger.Debug("Downstream connection %d closed its write side. Half-closing upstream.", h.ConnId)
+			if err := loadFwd(&h.fwdUp).waitDrained(); err != nil {
+				return err
+			}
+
 			h.stateUp.Store(fwdTerminated)
 			return closeWrite(h.TcpConnUp)
 		}
@@ -244,7 +261,7 @@ func (h *ConnHandler) forwardDetectTlsUp(connDown *BufferedConn) error {
 						}
 					}
 
-					if err := h.forwardBuffered(connDown, buf, idx, &connInfo); err != nil {
+					if err := h.forwardBuffered(connDown, buf, idx); err != nil {
 						return err
 					}
 
@@ -257,7 +274,7 @@ func (h *ConnHandler) forwardDetectTlsUp(connDown *BufferedConn) error {
 				return err
 			}
 
-			if err := h.forwardBuffered(connDown, buf, peeked, &connInfo); err != nil {
+			if err := h.forwardBuffered(connDown, buf, peeked); err != nil {
 				return err
 			}
 
@@ -269,7 +286,12 @@ func (h *ConnHandler) forwardDetectTlsUp(connDown *BufferedConn) error {
 			return err
 		}
 
-		if err := h.forwardBuffered(connDown, buf, result.StartIndex, &connInfo); err != nil {
+		if err := h.forwardBuffered(connDown, buf, result.StartIndex); err != nil {
+			return err
+		}
+
+		// the client's plaintext reaches the server before the handshake
+		if err := loadFwd(&h.fwdUp).waitDrained(); err != nil {
 			return err
 		}
 
@@ -297,9 +319,14 @@ func (h *ConnHandler) forwardDetectTlsUp(connDown *BufferedConn) error {
 		}
 
 		// drain upstream connection in case there is outstanding data sent from the sever to the client
-		info := NewConnInfo(h.ConnUpRead.RemoteAddr(), connDown.RemoteAddr(), h.ConnId, tlsInfoFromConn(connDown))
-		if err = h.drainConn(buf, h.ConnUpRead, h.ConnDownWrite, h.InterceptorsDown, &info, drainTimeoutMs); err != nil {
+		fwdDown := loadFwd(&h.fwdDown)
+		if err = h.drainConn(buf, h.ConnUpRead, fwdDown, drainTimeoutMs); err != nil {
 			h.logger.Error("Error while draining upstream connection: %v", err)
+			return err
+		}
+
+		// the server's plaintext reaches the client before the handshake
+		if err := fwdDown.waitDrained(); err != nil {
 			return err
 		}
 
@@ -320,10 +347,11 @@ func (h *ConnHandler) forwardDetectTlsUp(connDown *BufferedConn) error {
 		h.stateDown.Store(fwdTls)
 		h.stateUp.Store(fwdTls)
 
+		tlsInfo := tlsInfoFromConn(tlsConnDown)
 		h.ConnDownRead = tlsConnDown
-		h.ConnDownWrite = tlsConnDown
 		h.ConnUpRead = tlsConnUp
-		h.ConnUpWrite = tlsConnUp
+		fwdDown.setDestination(tlsConnDown, tlsInfo)
+		loadFwd(&h.fwdUp).setDestination(tlsConnUp, tlsInfo)
 
 		if err = h.notifyConnUpgraded(); err != nil {
 			return err
@@ -337,12 +365,9 @@ func (h *ConnHandler) forwardDetectTlsUp(connDown *BufferedConn) error {
 		rUp := tlsConnUp.RemoteAddr().String()
 		h.logger.Info("Upgraded upstream connection (%d): %s <-> %s (%s)", h.ConnId, lUp, rUp, SummarizeTlsConn(tlsConnUp))
 
-		h.tlsInfoDown = tlsInfoFromConn(tlsConnDown)
-		connInfo.TLS = h.tlsInfoDown
-
 		// signal completion of TLS upgrade
 		h.upgradeChan <- struct{}{}
-		err = h.forwardTlsUpDowngradable(buf, &connInfo)
+		err = h.forwardTlsUpDowngradable(buf, connInfo)
 		if errors.Is(err, io.EOF) && h.stateUp.Load() == fwdTlsCloseNotify {
 			continue
 		} else {
@@ -352,7 +377,7 @@ func (h *ConnHandler) forwardDetectTlsUp(connDown *BufferedConn) error {
 }
 
 // forwardBuffered forwards the first n buffered bytes of connDown upstream as plaintext.
-func (h *ConnHandler) forwardBuffered(connDown *BufferedConn, buf []byte, n int, info *ConnInfo) error {
+func (h *ConnHandler) forwardBuffered(connDown *BufferedConn, buf []byte, n int) error {
 	if n == 0 {
 		return nil
 	}
@@ -361,15 +386,7 @@ func (h *ConnHandler) forwardBuffered(connDown *BufferedConn, buf []byte, n int,
 	assert.Assertf(err == nil, "Unexpected error: %v. This is a bug.", err)
 	assert.Assertf(read == n, "Expected to read %d buffered bytes but read %d. This is a bug.", n, read)
 	h.stateUp.CompareAndSwap(fwdTlsCloseNotify, fwdPlain)
-
-	switch data, err := h.intercept(h.InterceptorsUp, buf[:read], info); {
-	case err != nil:
-		return err
-	case len(data) > 0:
-		h.ConnUpWrite.Write(data)
-	}
-
-	return nil
+	return loadFwd(&h.fwdUp).forward(buf[:read])
 }
 
 // endHold ends a ClientHello hold, if one is active, clearing its read deadline.
@@ -394,22 +411,17 @@ func (h *ConnHandler) setReadDeadline(conn net.Conn, t time.Time) error {
 	}
 }
 
-func (h *ConnHandler) forwardDetectTlsDown() error {
+func (h *ConnHandler) forwardDetectTlsDown(connInfo *ConnInfo) error {
 	defer close(h.downEnded)
 
 	buf := make([]byte, bufSize)
-	connInfo := NewConnInfo(h.ConnUpRead.RemoteAddr(), h.ConnDownRead.RemoteAddr(), h.ConnId, tlsInfoFromConn(h.ConnDownRead))
-
 	for {
 		read, err := h.ConnUpRead.Read(buf)
 
 		// forward what we read, regardless of potential error
 		if read > 0 {
-			switch data, err := h.intercept(h.InterceptorsDown, buf[:read], &connInfo); {
-			case err != nil:
+			if err := loadFwd(&h.fwdDown).forward(buf[:read]); err != nil {
 				return err
-			case len(data) > 0:
-				h.ConnDownWrite.Write(data)
 			}
 		}
 
@@ -427,24 +439,32 @@ func (h *ConnHandler) forwardDetectTlsDown() error {
 
 				// assuming close_notify from server here
 				// if the EOF turns out to originate from a full TCP connection teardown, we will notice that later
-				connDownWriteTls, ok := h.ConnDownWrite.(*tls.Conn)
-				assert.Assertf(ok, "h.ConnDownWrite not an instance of tls.Conn although in TLS state. This is a bug.")
+				fwd := loadFwd(&h.fwdDown)
+				if err := fwd.waitDrained(); err != nil {
+					return err
+				}
+
+				connDownWriteTls, ok := fwd.destination().(*tls.Conn)
+				assert.Assertf(ok, "Downstream destination not an instance of tls.Conn although in TLS state. This is a bug.")
 				h.stateDown.Store(fwdTlsCloseNotify)
 				if err := connDownWriteTls.CloseWrite(); err != nil {
 					h.logger.Error("Got EOF in connection %d while sending close_notify. Terminating connection.", h.ConnId)
 					return err
 				}
 
-				connInfo.TLS = nil
-
 				// from now on write plaintext (if any) to downstream
-				h.ConnDownWrite = h.TcpConnDown
-				h.ConnDownWrite.SetWriteDeadline(time.Time{})
+				h.TcpConnDown.SetWriteDeadline(time.Time{})
+				fwd.setDestination(h.TcpConnDown, nil)
+				storeFwd(&h.fwdDown, fwd.bypass())
 
 				// from now on read plaintext (if any) from upstream
 				h.ConnUpRead = h.TcpConnUp
 			} else {
 				h.logger.Debug("Upstream connection %d closed its write side. Half-closing downstream.", h.ConnId)
+				if err := loadFwd(&h.fwdDown).waitDrained(); err != nil {
+					return err
+				}
+
 				h.stateDown.Store(fwdTerminated)
 				return closeWrite(h.TcpConnDown)
 			}
@@ -462,8 +482,6 @@ func (h *ConnHandler) forwardDetectTlsDown() error {
 				return nil
 			}
 
-			connInfo.TLS = h.tlsInfoDown
-
 		default:
 			h.logger.Error("Failed to read from upstream connection: %v", err)
 			return err
@@ -477,11 +495,8 @@ func (h *ConnHandler) forwardTlsUpDowngradable(buf []byte, info *ConnInfo) error
 
 		// forward what we read, regardless of potential error
 		if read > 0 {
-			switch data, err := h.intercept(h.InterceptorsUp, buf[:read], info); {
-			case err != nil:
+			if err := loadFwd(&h.fwdUp).forward(buf[:read]); err != nil {
 				return err
-			case len(data) > 0:
-				h.ConnUpWrite.Write(data)
 			}
 		}
 
@@ -500,18 +515,22 @@ func (h *ConnHandler) forwardTlsUpDowngradable(buf []byte, info *ConnInfo) error
 
 			// assume close_notify from client
 			// if the EOF turns out to originate from a full TCP connection teardown, we will notice that later
-			connUpWriteTls, ok := h.ConnUpWrite.(*tls.Conn)
-			assert.Assertf(ok, "h.ConnUpWrite not an instance of tls.Conn although in TLS state. This is a bug.")
+			fwd := loadFwd(&h.fwdUp)
+			if err := fwd.waitDrained(); err != nil {
+				return err
+			}
+
+			connUpWriteTls, ok := fwd.destination().(*tls.Conn)
+			assert.Assertf(ok, "Upstream destination not an instance of tls.Conn although in TLS state. This is a bug.")
 			if err := connUpWriteTls.CloseWrite(); err != nil {
 				h.logger.Error("Got EOF in connection %d (%s <-> %s) while sending close_notify. Terminating connection.", info.ConnID, info.SrcEndpoint, info.DstEndpoint)
 				return err
 			}
 
-			info.TLS = nil
-
 			// from now on write plaintext (if any) to upstream
-			h.ConnUpWrite = h.TcpConnUp
-			h.ConnUpWrite.SetWriteDeadline(time.Time{})
+			h.TcpConnUp.SetWriteDeadline(time.Time{})
+			fwd.setDestination(h.TcpConnUp, nil)
+			storeFwd(&h.fwdUp, fwd.bypass())
 
 			// from now on read plaintext (if any) from downstream
 			h.ConnDownRead = h.TcpConnDown
@@ -530,7 +549,7 @@ func (h *ConnHandler) forwardTlsUpDowngradable(buf []byte, info *ConnInfo) error
 
 // Drain connIn: read and forward data until no data was received for at least timeoutMs milliseconds.
 // After no data was recieved for this time, assume that no more data is outstanding from this connection.
-func (h *ConnHandler) drainConn(b []byte, connIn, connOut net.Conn, interceptors []Interceptor, info *ConnInfo, timeoutMs int) error {
+func (h *ConnHandler) drainConn(b []byte, connIn net.Conn, fwd chainForwarder, timeoutMs int) error {
 	for {
 		if err := h.setReadDeadline(connIn, time.Now().Add(time.Duration(timeoutMs)*time.Millisecond)); err != nil {
 			return err
@@ -538,11 +557,8 @@ func (h *ConnHandler) drainConn(b []byte, connIn, connOut net.Conn, interceptors
 
 		read, err := connIn.Read(b)
 		if read > 0 {
-			switch data, err := h.intercept(interceptors, b[:read], info); {
-			case err != nil:
+			if err := fwd.forward(b[:read]); err != nil {
 				return err
-			case len(data) > 0:
-				connOut.Write(data)
 			}
 		}
 

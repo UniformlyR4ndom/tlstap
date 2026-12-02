@@ -337,7 +337,6 @@ func TestStart_RejectsUnsupportedBufferingChains(t *testing.T) {
 		down []Interceptor
 	}{
 		{"two buffering interceptors in one chain", ModePlain, []Interceptor{newFakeBuffering(false), newFakeBuffering(false)}, nil},
-		{"buffering interceptor in detecttls", ModeDetectTls, nil, []Interceptor{newFakeBuffering(false)}},
 	}
 
 	for _, tc := range tests {
