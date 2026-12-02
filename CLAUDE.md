@@ -600,12 +600,9 @@ Known gaps and deferred work.
   streams are WS tunnels (mirroring `http1-framer.js`'s `pendingMethods` tracking) and
   routing a tunnel stream's `DATA` payloads into that parser. Lower priority since a
   plain `new WebSocket(url)` still overwhelmingly bootstraps via HTTP/1.1 in practice.
-- **`detecttls` buffering: session end with the real `tamper` not manually verified.** The happy
-  path (holding in both directions in plaintext, held data across a STARTTLS upgrade, holding in
-  the TLS session) was checked in the web UI with the framed echo client/server; a TLS session end
-  with held data and the bypass afterwards are covered by Go tests with a fake only
-  (`proxy/detecttls_buffering_test.go`). The bypass is not visible to the interceptor (log line
-  only); a `ConnInfo` field or hook would let `tamper`'s UI show it.
+- **`detecttls` bypass is invisible to the buffering interceptor.** When a direction's TLS session
+  ends, it bypasses the buffering interceptor with only a log line; `tamper`'s UI keeps showing the
+  stream as intercepted. A `ConnInfo` field or an optional hook would let it show the bypass.
 - **`detecttls` shutdown/upgrade cycles: known limitations and open questions.**
   - The half-close timeout is fixed (5 s, from the first clean end), not idle-based and not
     configurable; it can cut off a legitimately slow response after a half-close.
