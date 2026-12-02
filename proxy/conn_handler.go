@@ -239,7 +239,7 @@ func (h *ConnHandler) forwardDetectTlsUp(connDown *BufferedConn) error {
 					if holdUntil.IsZero() {
 						h.logger.Debug("%d: Possible partial ClientHello, holding it back for up to %v.", h.ConnId, h.Setting.ClientHelloGrace)
 						holdUntil = time.Now().Add(h.Setting.ClientHelloGrace)
-						if err := h.setDownReadDeadline(holdUntil); err != nil {
+						if err := h.setReadDeadline(h.TcpConnDown, holdUntil); err != nil {
 							return err
 						}
 					}
@@ -379,13 +379,13 @@ func (h *ConnHandler) endHold(holdUntil *time.Time) error {
 	}
 
 	*holdUntil = time.Time{}
-	return h.setDownReadDeadline(time.Time{})
+	return h.setReadDeadline(h.TcpConnDown, time.Time{})
 }
 
-// setDownReadDeadline sets the read deadline of the raw downstream conn. It fails once terminate() has
-// run, leaving terminate()'s own deadline in place.
-func (h *ConnHandler) setDownReadDeadline(t time.Time) error {
-	h.TcpConnDown.SetReadDeadline(t)
+// setReadDeadline sets the read deadline of conn. It fails once terminate() has run, leaving
+// terminate()'s own deadline in place.
+func (h *ConnHandler) setReadDeadline(conn net.Conn, t time.Time) error {
+	conn.SetReadDeadline(t)
 	select {
 	case <-h.done:
 		return errors.New("connection terminated")
@@ -531,9 +531,11 @@ func (h *ConnHandler) forwardTlsUpDowngradable(buf []byte, info *ConnInfo) error
 // Drain connIn: read and forward data until no data was received for at least timeoutMs milliseconds.
 // After no data was recieved for this time, assume that no more data is outstanding from this connection.
 func (h *ConnHandler) drainConn(b []byte, connIn, connOut net.Conn, interceptors []Interceptor, info *ConnInfo, timeoutMs int) error {
-	defer connIn.SetReadDeadline(time.Time{})
 	for {
-		connIn.SetReadDeadline(time.Now().Add(time.Duration(timeoutMs) * time.Millisecond))
+		if err := h.setReadDeadline(connIn, time.Now().Add(time.Duration(timeoutMs)*time.Millisecond)); err != nil {
+			return err
+		}
+
 		read, err := connIn.Read(b)
 		if read > 0 {
 			switch data, err := h.intercept(interceptors, b[:read], info); {
@@ -546,13 +548,12 @@ func (h *ConnHandler) drainConn(b []byte, connIn, connOut net.Conn, interceptors
 
 		switch {
 		case errors.Is(err, os.ErrDeadlineExceeded):
-			return nil
+			return h.setReadDeadline(connIn, time.Time{})
 		case err == nil:
 			continue
 		default:
 			return err
 		}
-
 	}
 }
 

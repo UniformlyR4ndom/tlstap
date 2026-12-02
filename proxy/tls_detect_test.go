@@ -453,3 +453,28 @@ func TestDetectTls_TerminateWhileHoldingClientHello(t *testing.T) {
 
 	waitHandler(t, g.done)
 }
+
+// terminate() during the pre-upgrade drain of a server that never goes quiet must end the connection
+func TestDetectTls_TerminateDuringDrain(t *testing.T) {
+	g := newGraceSetup(t, 0, 0)
+
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				if _, err := g.rawS.Write([]byte("x")); err != nil {
+					return
+				}
+			}
+		}
+	}()
+
+	go tls.Client(g.rawC, &tls.Config{InsecureSkipVerify: true}).Handshake()
+	time.Sleep(100 * time.Millisecond) // the upgrade is now draining the server's stream
+	g.h.terminate()
+	waitHandler(t, g.done)
+}
